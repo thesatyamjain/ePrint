@@ -872,7 +872,8 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.navigationBarsPadding())
+                Spacer(Modifier.height(32.dp))
             }
         }
     }

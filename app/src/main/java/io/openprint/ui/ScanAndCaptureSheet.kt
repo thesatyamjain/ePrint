@@ -122,6 +122,7 @@ import io.openprint.engine.scan.EsclScannerClient
 import io.openprint.engine.scan.EsclScannerEndpoint
 import io.openprint.ui.theme.StudioIcons
 import io.openprint.ui.theme.StudioPalette
+import io.openprint.ui.theme.pressDamp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -635,7 +636,7 @@ private fun FlatbedScannerCard(
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Scanner Header
             Row(
@@ -855,15 +856,12 @@ private fun FlatbedScannerCard(
                         Text(
                             text = when {
                                 capsLoading -> "Querying scanner capabilities..."
-                                capsError != null -> {
-                                    val err = UserFacingErrorFormatter.format(capsError, fallbackTitle = "Scanner unavailable")
-                                    "Capabilities fallback (${err.actionHint.take(38)}...)"
-                                }
+                                capsError != null -> "Standard scan profile • Tap Retry to connect"
                                 capabilities != null -> "Capabilities verified • ${selectedScanner.discoverySource}"
                                 else -> selectedScanner.baseUrl()
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (capsError != null) StudioPalette.AlertVenetian else StudioPalette.ReadyPine,
+                            color = if (capsError != null) StudioPalette.InkMuted else StudioPalette.ReadyPine,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -970,10 +968,17 @@ private fun FlatbedPlatenViewport(
         label = "laserSweep"
     )
 
+    val targetHeight = if (isScanning) 140.dp else 112.dp
+    val platenHeight by animateDpAsState(
+        targetValue = targetHeight,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow),
+        label = "platenHeight"
+    )
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(180.dp)
+            .height(platenHeight)
             .clip(RoundedCornerShape(StudioPalette.ControlRadius))
             .background(Color(0xFF1B242C))
             .border(1.dp, Color(0xFF2B3744), RoundedCornerShape(StudioPalette.ControlRadius))
@@ -1358,7 +1363,7 @@ private fun MultiPageQueueCard(
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1591,19 +1596,9 @@ private fun TactilePrimaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var isPressed by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.96f else 1.0f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioLowBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "primaryButtonScale"
-    )
-
     Button(
         onClick = onClick,
-        enabled = enabled,
+        enabled = enabled && !loading,
         shape = RoundedCornerShape(StudioPalette.ControlRadius),
         colors = ButtonDefaults.buttonColors(
             containerColor = StudioPalette.AccentPress,
@@ -1613,25 +1608,8 @@ private fun TactilePrimaryButton(
         ),
         modifier = modifier
             .fillMaxWidth()
-            .height(46.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .pointerInput(enabled) {
-                if (!enabled) return@pointerInput
-                detectTapGestures(
-                    onPress = {
-                        isPressed = true
-                        try {
-                            tryAwaitRelease()
-                        } finally {
-                            isPressed = false
-                        }
-                    },
-                    onTap = { onClick() }
-                )
-            }
+            .height(48.dp)
+            .pressDamp(0.96f)
     ) {
         if (loading) {
             CircularProgressIndicator(

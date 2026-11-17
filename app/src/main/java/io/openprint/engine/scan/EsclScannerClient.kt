@@ -56,6 +56,30 @@ data class EsclScannerEndpoint(
         val pathPrefix = if (root == "/") "" else root
         return "$scheme://$formattedHost:$port$pathPrefix"
     }
+
+    /**
+     * Resilient LAN candidate endpoints:
+     * Many MFP devices (e.g. Epson L6170, HP, Brother) advertise _uscans on port 443 with self-signed certificates
+     * or deprecated TLS ciphers that Android rejects, while standard HTTP on port 80 operates cleanly.
+     */
+    fun fallbackEndpoints(): List<EsclScannerEndpoint> {
+        val list = mutableListOf<EsclScannerEndpoint>()
+        val isLan = io.openprint.engine.ipp.IppClient.isPrivateOrLocalHost(host)
+        if (isLan) {
+            if (useTls) {
+                val httpPort = if (port == 443) 80 else port
+                list.add(copy(useTls = false, port = httpPort))
+            }
+            if (normalizedRootPath() != "/") {
+                list.add(copy(rootPath = "/"))
+                if (useTls) {
+                    val httpPort = if (port == 443) 80 else port
+                    list.add(copy(useTls = false, port = httpPort, rootPath = "/"))
+                }
+            }
+        }
+        return list
+    }
 }
 
 data class EsclCapabilities(
@@ -297,18 +321,29 @@ object EsclScannerClient {
 
     suspend fun getCapabilities(endpoint: EsclScannerEndpoint): Result<EsclCapabilities> =
         withContext(Dispatchers.IO) {
-            runCatching {
-                val url = "${endpoint.baseUrl()}/ScannerCapabilities"
-                val (_, body) = withShort503Retry(maxAttempts = 2) {
-                    executeHttp(
-                        urlString = url,
-                        method = "GET",
-                        useTls = endpoint.useTls,
-                        maxBytes = MAX_XML_BYTES
-                    )
+            val candidates = listOf(endpoint) + endpoint.fallbackEndpoints()
+            var lastError: Throwable? = null
+            for (target in candidates) {
+                val candidateResult = runCatching {
+                    val url = "${target.baseUrl()}/ScannerCapabilities"
+                    val (_, body) = withShort503Retry(maxAttempts = 2) {
+                        executeHttp(
+                            urlString = url,
+                            method = "GET",
+                            useTls = target.useTls,
+                            maxBytes = MAX_XML_BYTES
+                        )
+                    }
+                    parseCapabilitiesXml(String(body, StandardCharsets.UTF_8))
                 }
-                parseCapabilitiesXml(String(body, StandardCharsets.UTF_8))
-            }.onFailure { if (it is CancellationException) throw it }
+                if (candidateResult.isSuccess) {
+                    return@withContext candidateResult
+                }
+                val failure = candidateResult.exceptionOrNull()
+                if (failure is CancellationException) throw failure
+                lastError = failure
+            }
+            Result.failure(lastError ?: IllegalStateException("Could not query scanner capabilities"))
         }
 
     suspend fun scanPage(
@@ -321,6 +356,40 @@ object EsclScannerClient {
         height300ths: Int = 3508,
         onStatus: ((String) -> Unit)? = null
     ): Result<ByteArray> = withContext(Dispatchers.IO) {
+        val candidates = listOf(endpoint) + endpoint.fallbackEndpoints()
+        var lastFailure: Throwable? = null
+        for (target in candidates) {
+            val res = scanPageSingle(
+                endpoint = target,
+                dpi = dpi,
+                colorMode = colorMode,
+                source = source,
+                format = format,
+                width300ths = width300ths,
+                height300ths = height300ths,
+                onStatus = onStatus
+            )
+            if (res.isSuccess) return@withContext res
+            val ex = res.exceptionOrNull()
+            if (ex is CancellationException) throw ex
+            lastFailure = ex
+            if (ex is EsclHttpException && ex.httpStatus == 503) {
+                break
+            }
+        }
+        Result.failure(lastFailure ?: IllegalStateException("Failed to scan page"))
+    }
+
+    private suspend fun scanPageSingle(
+        endpoint: EsclScannerEndpoint,
+        dpi: Int,
+        colorMode: String,
+        source: String,
+        format: String,
+        width300ths: Int,
+        height300ths: Int,
+        onStatus: ((String) -> Unit)?
+    ): Result<ByteArray> {
         var jobUrl: String? = null
         try {
             onStatus?.invoke("Connecting to scanner and submitting job...")
@@ -365,7 +434,7 @@ object EsclScannerClient {
                         maxBytes = MAX_SCAN_BYTES
                     )
                     onStatus?.invoke("Received scanned image data (${docResult.body.size} bytes). Processing...")
-                    return@withContext Result.success(docResult.body)
+                    return Result.success(docResult.body)
                 } catch (httpErr: EsclHttpException) {
                     lastError = httpErr
                     if (httpErr.httpStatus == 503 && attempt < NEXT_DOCUMENT_MAX_ATTEMPTS) {
@@ -394,14 +463,14 @@ object EsclScannerClient {
                         "Scanner busy (HTTP 503, Retry-After ${waitSecs}s). Wait ${waitSecs}s or check if another scan/print job is active."
                     else -> httpErr.message ?: "Scanner busy (HTTP 503)"
                 }
-                return@withContext Result.failure(
+                return Result.failure(
                     EsclHttpException(503, hint, retryAfterHeader = httpErr.retryAfterHeader)
                 )
             }
-            Result.failure(httpErr)
+            return Result.failure(httpErr)
         } catch (t: Throwable) {
             jobUrl?.let { cleanupScanJob(it, endpoint.useTls) }
-            Result.failure(t)
+            return Result.failure(t)
         }
     }
 

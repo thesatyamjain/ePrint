@@ -141,6 +141,20 @@ class EsclScannerTest {
         assertTrue(io.openprint.engine.ipp.IppClient.isPrivateOrLocalHost("epson.local"))
         assertTrue(!io.openprint.engine.ipp.IppClient.isPrivateOrLocalHost("8.8.8.8"))
         assertTrue(!io.openprint.engine.ipp.IppClient.isPrivateOrLocalHost("example.com"))
+
+        val epsonHttpsEndpoint = EsclScannerEndpoint(
+            id = "escl:epson:443",
+            name = "EPSON L6170 Series",
+            host = "192.168.1.33",
+            port = 443,
+            rootPath = "/eSCL",
+            useTls = true
+        )
+        val fallbacks = epsonHttpsEndpoint.fallbackEndpoints()
+        assertTrue(fallbacks.isNotEmpty())
+        assertEquals("http://192.168.1.33:80/eSCL", fallbacks[0].baseUrl())
+        assertTrue(!fallbacks[0].useTls)
+        assertEquals(80, fallbacks[0].port)
     }
 
     @Test
