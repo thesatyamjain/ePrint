@@ -723,20 +723,15 @@ class MainActivity : ComponentActivity() {
                             selected = selectedPrinter,
                             isScanning = isScanning,
                             expanded = showPrinterSheet,
-                            maintenanceRunning = maintenanceRunning,
-                            maintenanceResult = maintenanceResult,
                             onToggleExpand = { showPrinterSheet = !showPrinterSheet },
                             onSelectPrinter = { printer ->
                                 selectedPrinterId = printer.id
                                 selectedPrinterHost = printer.host
                                 showPrinterSheet = false
-                                maintenanceResult = null
                             },
                             onAddManual = {
                                 startActivity(Intent(this@MainActivity, AddPrintersActivity::class.java))
-                            },
-                            onRunMaintenance = ::handleMaintenanceRequest,
-                            onDismissMaintenance = { maintenanceResult = null }
+                            }
                         )
 
                         DocumentWorkbenchCard(
@@ -1055,13 +1050,9 @@ class MainActivity : ComponentActivity() {
         selected: DiscoveredPrinter?,
         isScanning: Boolean,
         expanded: Boolean,
-        maintenanceRunning: MaintenanceAction?,
-        maintenanceResult: MaintenanceResult?,
         onToggleExpand: () -> Unit,
         onSelectPrinter: (DiscoveredPrinter) -> Unit,
-        onAddManual: () -> Unit,
-        onRunMaintenance: (MaintenanceAction) -> Unit,
-        onDismissMaintenance: () -> Unit
+        onAddManual: () -> Unit
     ) {
         Surface(
             shape = RoundedCornerShape(StudioPalette.CardRadius),
@@ -1175,87 +1166,6 @@ class MainActivity : ComponentActivity() {
                         }
                         if (caps.inkSupplies.isNotEmpty()) {
                             InkLevelStrip(caps.inkSupplies)
-                        }
-                    }
-
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "Printer Care & Nozzle Cleaning",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = StudioPalette.InkMuted
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            val busy = maintenanceRunning != null
-                            OutlinedButton(
-                                onClick = { onRunMaintenance(MaintenanceAction.NOZZLE_CHECK) },
-                                enabled = !busy,
-                                shape = RoundedCornerShape(StudioPalette.ControlRadius),
-                                border = BorderStroke(1.dp, StudioPalette.Hairline),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .pressDamp(0.96f)
-                            ) {
-                                Text(
-                                    text = if (maintenanceRunning == MaintenanceAction.NOZZLE_CHECK) {
-                                        "Checking..."
-                                    } else {
-                                        "Nozzle Check (Test Page)"
-                                    },
-                                    color = StudioPalette.InkPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = { onRunMaintenance(MaintenanceAction.HEAD_CLEANING) },
-                                enabled = !busy,
-                                shape = RoundedCornerShape(StudioPalette.ControlRadius),
-                                border = BorderStroke(1.dp, StudioPalette.Hairline),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .pressDamp(0.96f)
-                            ) {
-                                Text(
-                                    text = if (maintenanceRunning == MaintenanceAction.HEAD_CLEANING) {
-                                        "Cleaning..."
-                                    } else {
-                                        "Head Cleaning (Fix Streaks)"
-                                    },
-                                    color = StudioPalette.InkPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-
-                    if (maintenanceResult != null) {
-                        val tone = if (maintenanceResult.success) StudioPalette.ReadyPine else StudioPalette.AlertVenetian
-                        Surface(
-                            shape = RoundedCornerShape(StudioPalette.ControlRadius),
-                            color = StudioPalette.PaperCanvas,
-                            border = BorderStroke(1.dp, tone.copy(alpha = 0.4f))
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "${maintenanceResult.method}: ${maintenanceResult.detail}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = StudioPalette.InkPrimary,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                TextButton(onClick = onDismissMaintenance) {
-                                    Text("Dismiss", style = MaterialTheme.typography.labelSmall, color = tone)
-                                }
-                            }
                         }
                     }
 
