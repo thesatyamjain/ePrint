@@ -214,21 +214,21 @@ internal object ScanCaptureHelpers {
 
     fun formatColorModeLabel(mode: String): String = when {
         mode.equals("RGB24", ignoreCase = true) -> "Color"
-        mode.equals("Grayscale8", ignoreCase = true) -> "Black & White (Grayscale)"
-        mode.equals("BlackAndWhite1", ignoreCase = true) -> "Text Only (B&W)"
+        mode.equals("Grayscale8", ignoreCase = true) -> "Black & White"
+        mode.equals("BlackAndWhite1", ignoreCase = true) -> "Text (B&W)"
         else -> mode
     }
 
     fun formatSourceLabel(source: String): String = when {
-        source.equals("Platen", ignoreCase = true) -> "Flatbed Glass"
-        source.equals("Feeder", ignoreCase = true) || source.equals("ADF", ignoreCase = true) -> "Document Feeder (ADF)"
+        source.equals("Platen", ignoreCase = true) -> "Flatbed"
+        source.equals("Feeder", ignoreCase = true) || source.equals("ADF", ignoreCase = true) -> "Document Feeder"
         else -> source
     }
 
     fun formatDpiLabel(dpi: Int): String = when (dpi) {
-        150 -> "150 DPI (Fast)"
-        300 -> "300 DPI (Standard)"
-        600 -> "600 DPI (High Detail)"
+        150 -> "Fast (150)"
+        300 -> "Standard (300)"
+        600 -> "High Detail (600)"
         else -> "$dpi DPI"
     }
 
@@ -660,15 +660,17 @@ private fun FlatbedScannerCard(
                     }
                     Column {
                         Text(
-                            text = "LAN eSCL Flatbed Scanner",
+                            text = "Network Scanner",
                             style = MaterialTheme.typography.titleMedium,
                             color = StudioPalette.InkPrimary
                         )
                         Text(
                             text = if (isDiscovering && allScanners.isEmpty()) {
-                                "Scanning network (_uscan._tcp)..."
+                                "Looking for scanners..."
+                            } else if (allScanners.size == 1) {
+                                "1 scanner found"
                             } else {
-                                "${allScanners.size} network scanner(s) found"
+                                "${allScanners.size} scanners found"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = StudioPalette.InkMuted
@@ -678,7 +680,7 @@ private fun FlatbedScannerCard(
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(onClick = onToggleManualForm) {
                         Text(
-                            text = if (showManualForm) "Hide IP" else "Manual IP",
+                            text = if (showManualForm) "Hide" else "Enter IP",
                             style = MaterialTheme.typography.labelMedium,
                             color = StudioPalette.AccentPressInk
                         )
@@ -856,12 +858,12 @@ private fun FlatbedScannerCard(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = when {
-                                capsLoading -> "Querying scanner capabilities..."
-                                capsError != null -> "Standard scan profile • Tap Retry to connect"
-                                capabilities != null -> "Capabilities verified • ${selectedScanner.discoverySource}"
-                                else -> selectedScanner.baseUrl()
-                            },
+                             text = when {
+                                 capsLoading -> "Reading scanner settings..."
+                                 capsError != null -> "Couldn't connect • Tap Retry"
+                                 capabilities != null -> "Ready • ${selectedScanner.discoverySource}"
+                                 else -> selectedScanner.baseUrl()
+                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = if (capsError != null) StudioPalette.InkMuted else StudioPalette.ReadyPine,
                             maxLines = 1,
@@ -963,7 +965,7 @@ private fun FlatbedScannerCard(
 
                 // Primary Scan CTA Button with Tactile Press
                 TactilePrimaryButton(
-                    text = if (isScanningPage) "Scanning Flatbed..." else "Scan Flatbed Page",
+                    text = if (isScanningPage) "Scanning..." else "Scan Page",
                     enabled = !isScanningPage,
                     loading = isScanningPage,
                     onClick = onScanPage
@@ -1114,7 +1116,7 @@ private fun FlatbedPlatenViewport(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "FLATBED PLATEN READY • PLACE DOCUMENT ON GLASS",
+                    text = "PLACE DOCUMENT ON GLASS",
                     style = TextStyle(
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.sp,
@@ -1394,15 +1396,15 @@ private fun MultiPageQueueCard(
             ) {
                 Column {
                     Text(
-                        text = "Captured & Scanned Tray (${scanPages.size})",
+                        text = if (scanPages.isEmpty()) "Scans (0)" else "Scans (${scanPages.size})",
                         style = MaterialTheme.typography.titleMedium,
                         color = StudioPalette.InkPrimary
                     )
                     Text(
                         text = if (scanPages.isEmpty()) {
-                            "Captured documents and scans queue here for review."
+                            "Your scanned pages will appear here."
                         } else {
-                            "Enhance contrast, adjust edges, rotate, or export as multi-page PDF."
+                            "Enhance, crop, rotate, or export as PDF."
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = StudioPalette.InkMuted
