@@ -304,14 +304,16 @@ class ServiceAndUiHelpersTest {
         assertEquals("Platen", PrinterStore.getLastScanSource(fakePrefs))
 
         // Save last printer
-        PrinterStore.setLastSelectedPrinter(fakePrefs, "ipp:192.168.1.50:631", "192.168.1.50")
+        PrinterStore.setLastSelectedPrinter(fakePrefs, "ipp:192.168.1.50:631", "192.168.1.50", "EPSON L6170")
         assertEquals("ipp:192.168.1.50:631", PrinterStore.getLastSelectedPrinterId(fakePrefs))
         assertEquals("192.168.1.50", PrinterStore.getLastSelectedPrinterHost(fakePrefs))
+        assertEquals("EPSON L6170", PrinterStore.getLastSelectedPrinterName(fakePrefs))
 
         // Clear printer
-        PrinterStore.setLastSelectedPrinter(fakePrefs, null, null)
+        PrinterStore.setLastSelectedPrinter(fakePrefs, null, null, null)
         assertNull(PrinterStore.getLastSelectedPrinterId(fakePrefs))
         assertNull(PrinterStore.getLastSelectedPrinterHost(fakePrefs))
+        assertNull(PrinterStore.getLastSelectedPrinterName(fakePrefs))
 
         // Save scan options
         PrinterStore.setLastSelectedScannerId(fakePrefs, "escl:uuid:scanner1")

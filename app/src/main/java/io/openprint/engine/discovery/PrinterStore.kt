@@ -27,6 +27,7 @@ object PrinterStore {
     // Last-used equipment
     const val KEY_LAST_PRINTER_ID = "last_selected_printer_id"
     const val KEY_LAST_PRINTER_HOST = "last_selected_printer_host"
+    const val KEY_LAST_PRINTER_NAME = "last_selected_printer_name"
     const val KEY_LAST_SCANNER_ID = "last_selected_scanner_id"
 
     // Print options defaults
@@ -133,16 +134,23 @@ object PrinterStore {
     fun getLastSelectedPrinterHost(p: SharedPreferences): String? =
         p.getString(KEY_LAST_PRINTER_HOST, null)?.takeIf { it.isNotBlank() }
 
+    fun getLastSelectedPrinterName(context: Context): String? =
+        getLastSelectedPrinterName(prefs(context))
+
+    fun getLastSelectedPrinterName(p: SharedPreferences): String? =
+        p.getString(KEY_LAST_PRINTER_NAME, null)?.takeIf { it.isNotBlank() }
+
     @Synchronized
-    fun setLastSelectedPrinter(context: Context, id: String?, host: String?) {
-        setLastSelectedPrinter(prefs(context), id, host)
+    fun setLastSelectedPrinter(context: Context, id: String?, host: String?, name: String? = null) {
+        setLastSelectedPrinter(prefs(context), id, host, name)
     }
 
     @Synchronized
-    fun setLastSelectedPrinter(p: SharedPreferences, id: String?, host: String?) {
+    fun setLastSelectedPrinter(p: SharedPreferences, id: String?, host: String?, name: String? = null) {
         val editor = p.edit()
         if (id.isNullOrBlank()) editor.remove(KEY_LAST_PRINTER_ID) else editor.putString(KEY_LAST_PRINTER_ID, id.trim())
         if (host.isNullOrBlank()) editor.remove(KEY_LAST_PRINTER_HOST) else editor.putString(KEY_LAST_PRINTER_HOST, host.trim())
+        if (name.isNullOrBlank()) editor.remove(KEY_LAST_PRINTER_NAME) else editor.putString(KEY_LAST_PRINTER_NAME, name.trim())
         editor.apply()
     }
 
@@ -297,6 +305,7 @@ object PrinterStore {
         p.edit()
             .remove(KEY_LAST_PRINTER_ID)
             .remove(KEY_LAST_PRINTER_HOST)
+            .remove(KEY_LAST_PRINTER_NAME)
             .remove(KEY_LAST_SCANNER_ID)
             .remove(KEY_PREF_PAPER_SIZE)
             .remove(KEY_PREF_COLOR_MODE)

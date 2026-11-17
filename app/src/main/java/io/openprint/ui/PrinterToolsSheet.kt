@@ -576,7 +576,7 @@ fun PrinterToolsSheet(
                                             .background(StudioPalette.ReadyPine, CircleShape)
                                     )
                                     Text(
-                                        text = "No active SNMP alert conditions reported",
+                                        text = "All systems normal • No active alerts",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = StudioPalette.ReadyPine
                                     )
@@ -634,7 +634,7 @@ fun PrinterToolsSheet(
                             color = StudioPalette.InkPrimary
                         )
                         Text(
-                            text = "Scan or paste printer Wi-Fi Direct QR payload to configure Android connection.",
+                            text = "Scan or paste the printer's Wi-Fi QR code text to connect.",
                             style = MaterialTheme.typography.labelSmall,
                             color = StudioPalette.InkMuted
                         )
@@ -647,7 +647,7 @@ fun PrinterToolsSheet(
                         wifiQrInput = it
                         wifiActionStatus = null
                     },
-                    label = { Text("Wi-Fi QR Payload") },
+                    label = { Text("Wi-Fi QR Code Text") },
                     placeholder = { Text("WIFI:T:WPA;S:DIRECT-XX-EPSON;P:12345678;;") },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
@@ -661,7 +661,7 @@ fun PrinterToolsSheet(
 
                 if (wifiQrInput.isNotBlank() && parsedWifi == null) {
                     Text(
-                        text = "Invalid format. Expected standard WIFI:T:...;S:...;P:...;; QR string.",
+                        text = "Invalid format. Please check or re-scan the printer's Wi-Fi QR code.",
                         style = MaterialTheme.typography.labelSmall,
                         color = StudioPalette.AlertVenetian
                     )
@@ -676,7 +676,7 @@ fun PrinterToolsSheet(
                             .padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        DiagnosticRow(label = "Network SSID", value = parsedWifi.ssid)
+                        DiagnosticRow(label = "Wi-Fi Name (SSID)", value = parsedWifi.ssid)
                         HorizontalDivider(color = StudioPalette.Hairline)
                         DiagnosticRow(label = "Security Mode", value = parsedWifi.authType)
                         if (parsedWifi.hidden) {

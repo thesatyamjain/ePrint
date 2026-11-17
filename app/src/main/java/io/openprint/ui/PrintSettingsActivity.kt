@@ -83,6 +83,7 @@ class PrintSettingsActivity : ComponentActivity() {
         val haptic = LocalHapticFeedback.current
         var snmpEnabled by remember { mutableStateOf(PrinterStore.isSnmpDiscoveryEnabled(this@PrintSettingsActivity)) }
         var escprFallback by remember { mutableStateOf(PrinterStore.isEscprFallbackEnabled(this@PrintSettingsActivity)) }
+        var lastPrinterName by remember { mutableStateOf(PrinterStore.getLastSelectedPrinterName(this@PrintSettingsActivity)) }
         var lastPrinterHost by remember { mutableStateOf(PrinterStore.getLastSelectedPrinterHost(this@PrintSettingsActivity)) }
         var defaultOptions by remember { mutableStateOf(PrinterStore.loadDefaultPrintOptions(this@PrintSettingsActivity)) }
         var showResetDialog by remember { mutableStateOf(false) }
@@ -173,17 +174,26 @@ class PrintSettingsActivity : ComponentActivity() {
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Preferred Destination",
+                            text = "Preferred Printer",
                             style = MaterialTheme.typography.labelMedium,
                             color = StudioPalette.InkMuted
                         )
                         Text(
-                            text = lastPrinterHost ?: "Auto-detect nearest printer",
+                            text = lastPrinterName ?: lastPrinterHost ?: "Auto-detect nearest printer",
                             style = MaterialTheme.typography.titleMedium,
                             color = StudioPalette.InkPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        if (lastPrinterName != null && lastPrinterHost != null && lastPrinterName != lastPrinterHost) {
+                            Text(
+                                text = lastPrinterHost!!,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = StudioPalette.InkMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
 
@@ -303,7 +313,7 @@ class PrintSettingsActivity : ComponentActivity() {
                                 color = StudioPalette.InkPrimary
                             )
                             Text(
-                                text = "Hardware sheet reverser preference",
+                                text = "Print on both sides of each sheet",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = StudioPalette.InkMuted
                             )
@@ -344,7 +354,7 @@ class PrintSettingsActivity : ComponentActivity() {
                 SettingToggleRow(
                     title = "Fit to Printable Margins",
                     subtitle = "Scales documents inside the printable imageable area to prevent edge clipping.",
-                    technicalNote = "Safe margin inset: 4.2mm hardware margin",
+                    technicalNote = "Safe margins: 4.2mm",
                     checked = defaultOptions.fitToPage,
                     onCheckedChange = { checked ->
                         StudioHaptics.tick(haptic)
@@ -358,14 +368,14 @@ class PrintSettingsActivity : ComponentActivity() {
 
             // Card 2: Discovery & Hardware Protocols
             SettingsGroupCard(
-                title = "Discovery & Hardware Protocols",
-                subtitle = "Network search broadcast engines and direct protocol fallbacks."
+                title = "Connection & Network",
+                subtitle = "How the app finds and connects to printers on your network."
             ) {
                 // SNMP Deep Search
                 SettingToggleRow(
-                    title = "Deep Wi-Fi Search (SNMP)",
-                    subtitle = "Probes the local subnet for printers that do not advertise via Apple mDNS or DNS-SD.",
-                    technicalNote = "UDP broadcast port 161 (SNMPv1/v2c OID probe)",
+                    title = "Extended Wi-Fi Search (SNMP)",
+                    subtitle = "Finds printers that don't appear in standard Wi-Fi discovery.",
+                    technicalNote = "Network broadcast probe (port 161)",
                     badgeIcon = {
                         StudioIcons.RadarScan(tint = StudioPalette.AccentPress, size = 18.dp)
                     },
@@ -381,9 +391,9 @@ class PrintSettingsActivity : ComponentActivity() {
 
                 // ESC/P-R Direct Fallback
                 SettingToggleRow(
-                    title = "Direct ESC/P-R Fallback",
-                    subtitle = "Automatically converts and re-transmits via raw port 9100 if standard IPP driverless submission is rejected.",
-                    technicalNote = "Direct binary raster transport retry",
+                    title = "Direct Print Fallback",
+                    subtitle = "Automatically retries using a direct connection if standard printing fails.",
+                    technicalNote = "Direct socket fallback",
                     badgeIcon = {
                         StudioIcons.Chip(tint = StudioPalette.AccentPress, size = 18.dp)
                     },
@@ -416,12 +426,12 @@ class PrintSettingsActivity : ComponentActivity() {
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Manual LAN Printer Setup",
+                            text = "Add Printer Manually",
                             style = MaterialTheme.typography.titleMedium,
                             color = StudioPalette.InkPrimary
                         )
                         Text(
-                            text = "Add and probe a printer directly by IP address or hostname",
+                            text = "Connect directly using the printer's IP address or hostname",
                             style = MaterialTheme.typography.bodyMedium,
                             color = StudioPalette.InkMuted
                         )
@@ -559,6 +569,7 @@ class PrintSettingsActivity : ComponentActivity() {
                         onClick = {
                             StudioHaptics.impact(haptic)
                             PrinterStore.resetDefaultPreferences(this@PrintSettingsActivity)
+                            lastPrinterName = null
                             lastPrinterHost = null
                             defaultOptions = PrinterStore.loadDefaultPrintOptions(this@PrintSettingsActivity)
                             resetNotification = "Preferences successfully restored to factory defaults."

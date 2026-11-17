@@ -376,15 +376,6 @@ class MainActivity : ComponentActivity() {
         var maintenanceResult by remember { mutableStateOf<MaintenanceResult?>(null) }
         var confirmMaintenanceAction by remember { mutableStateOf<MaintenanceAction?>(null) }
 
-        // Persist last selected printer whenever selection changes
-        LaunchedEffect(selectedPrinterId, selectedPrinterHost) {
-            if (selectedPrinterId != null || selectedPrinterHost != null) {
-                withContext(Dispatchers.IO) {
-                    PrinterStore.setLastSelectedPrinter(this@MainActivity, selectedPrinterId, selectedPrinterHost)
-                }
-            }
-        }
-
         // Persist print setup defaults whenever user modifies print options
         LaunchedEffect(
             options.paperSize,
@@ -562,6 +553,14 @@ class MainActivity : ComponentActivity() {
         }
 
         val selectedPrinter = printers.firstOrNull { it.id == selectedPrinterId } ?: printers.firstOrNull()
+        LaunchedEffect(selectedPrinter?.id, selectedPrinter?.host, selectedPrinter?.name) {
+            val p = selectedPrinter
+            if (p != null) {
+                withContext(Dispatchers.IO) {
+                    PrinterStore.setLastSelectedPrinter(this@MainActivity, p.id, p.host, p.name)
+                }
+            }
+        }
         LaunchedEffect(selectedPrinter?.id, selectedPrinter?.capabilities) {
             val clamped = clampOptionsToCapabilities(options, selectedPrinter?.capabilities)
             if (clamped != options) options = clamped
@@ -984,11 +983,13 @@ class MainActivity : ComponentActivity() {
                 )
                 Text(
                     text = if (isScanning && printerCount == 0) {
-                        "Scanning Wi-Fi via mDNS & SNMP..."
+                        "Looking for printers on Wi-Fi..."
                     } else if (printerCount == 0) {
-                        "No LAN printer found yet"
+                        "No printers found yet"
+                    } else if (printerCount == 1) {
+                        "1 printer ready"
                     } else {
-                        "$printerCount LAN printer(s) ready"
+                        "$printerCount printers ready"
                     },
                     style = MaterialTheme.typography.labelMedium,
                     color = if (printerCount > 0) StudioPalette.ReadyPine else StudioPalette.InkMuted
@@ -999,10 +1000,10 @@ class MainActivity : ComponentActivity() {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                HeaderIconButton(label = "Scan", onClick = onRefresh, modifier = Modifier.weight(1f)) {
+                HeaderIconButton(label = "Refresh", onClick = onRefresh, modifier = Modifier.weight(1f)) {
                     StudioIcons.RadarScan(tint = StudioPalette.InkPrimary, size = 18.dp)
                 }
-                HeaderIconButton(label = "Add IP", onClick = onAddManual, modifier = Modifier.weight(1f)) {
+                HeaderIconButton(label = "Add Printer", onClick = onAddManual, modifier = Modifier.weight(1f)) {
                     StudioIcons.Plus(tint = StudioPalette.InkPrimary, size = 18.dp)
                 }
                 HeaderIconButton(label = "Settings", onClick = onOpenSettings, modifier = Modifier.weight(1f)) {
@@ -1081,7 +1082,7 @@ class MainActivity : ComponentActivity() {
                                     color = StudioPalette.InkPrimary
                                 )
                                 Text(
-                                    text = "Connect phone & Epson printer to the same Wi-Fi, or add by IP.",
+                                    text = "Connect phone and printer to the same Wi-Fi, or add by IP.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = StudioPalette.InkMuted
                                 )
@@ -1100,7 +1101,7 @@ class MainActivity : ComponentActivity() {
                         shape = RoundedCornerShape(StudioPalette.ControlRadius),
                         border = BorderStroke(1.dp, StudioPalette.Hairline)
                     ) {
-                        Text("Enter Printer IP Manually", color = StudioPalette.InkPrimary)
+                        Text("Add Printer Manually", color = StudioPalette.InkPrimary)
                     }
                 } else {
                     Row(
@@ -3290,8 +3291,8 @@ class MainActivity : ComponentActivity() {
                         AnimatedContent(
                             targetState = when {
                                 printer == null -> "Waiting for a Printer"
-                                docInfo == null -> "Select a File or Photo First"
-                                else -> "Send to ${printer.name}"
+                                docInfo == null -> "Choose a File to Print"
+                                else -> "Print with ${printer.name}"
                             },
                             transitionSpec = {
                                 fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) togetherWith

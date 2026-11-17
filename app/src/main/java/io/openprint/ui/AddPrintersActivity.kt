@@ -218,12 +218,12 @@ class AddPrintersActivity : ComponentActivity() {
             // Screen Header
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Add LAN Printer",
+                    text = "Add Network Printer",
                     style = MaterialTheme.typography.headlineLarge,
                     color = StudioPalette.InkPrimary
                 )
                 Text(
-                    text = "Configure a network printer manually using its IP address or local hostname.",
+                    text = "Connect to a printer manually using its IP address or local network name.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = StudioPalette.InkMuted
                 )
@@ -375,7 +375,7 @@ class AddPrintersActivity : ComponentActivity() {
                                 label = {
                                     Text(
                                         if (selectedProtocol == ProtocolOption.LPR_LPD) "Queue / Service"
-                                        else "IPP Resource Path"
+                                        else "Printer Path (e.g. /ipp/print)"
                                     )
                                 },
                                 placeholder = {
@@ -610,7 +610,7 @@ class AddPrintersActivity : ComponentActivity() {
                                 StudioIcons.Printer(tint = StudioPalette.InkMuted, size = 24.dp)
                             }
                             Text(
-                                text = "No Manual LAN Printers Saved",
+                                text = "No Manually Added Printers",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = StudioPalette.InkPrimary,
                                 textAlign = TextAlign.Center,
@@ -822,7 +822,7 @@ class AddPrintersActivity : ComponentActivity() {
                             DiagnosticMetricRow(label = "Protocol Details", value = result.protocolDetails)
                         }
                         if (result.formats.isNotEmpty()) {
-                            DiagnosticMetricRow(label = "MIME Formats", value = result.formats.joinToString(", "))
+                            DiagnosticMetricRow(label = "Supported Formats", value = result.formats.joinToString(", "))
                         }
                         if (!result.hardwareFeatures.isNullOrBlank()) {
                             DiagnosticMetricRow(label = "Capabilities", value = result.hardwareFeatures)
