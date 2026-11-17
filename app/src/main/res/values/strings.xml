@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OpenPrint Studio</string>
+    <string name="service_name">OpenPrint LAN Service</string>
+    <string name="printer_vendor">OpenPrint (IPP &amp; ESC/P-R)</string>
+    <string name="add_printer_title">Add LAN Printer</string>
+    <string name="settings_title">Print Service Settings</string>
+</resources>

@@ -1,0 +1,568 @@
+package io.openprint.engine.scan
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import org.w3c.dom.Element
+import org.w3c.dom.Node
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.io.StringReader
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URL
+import java.nio.charset.StandardCharsets
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
+import javax.net.ssl.HostnameVerifier
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocketFactory
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
+import javax.xml.XMLConstants
+import javax.xml.parsers.DocumentBuilderFactory
+import org.xml.sax.InputSource
+import kotlin.math.max
+
+data class EsclScannerEndpoint(
+    val id: String,
+    val name: String,
+    val host: String,
+    val port: Int,
+    val rootPath: String = "/eSCL",
+    val useTls: Boolean = false,
+    val model: String = "",
+    val discoverySource: String = "mDNS"
+) {
+    fun normalizedRootPath(): String {
+        val trimmed = rootPath.trim()
+        if (trimmed.isEmpty()) return "/eSCL"
+        val withLeading = if (trimmed.startsWith("/")) trimmed else "/$trimmed"
+        return withLeading.trimEnd('/').ifEmpty { "/" }
+    }
+
+    fun baseUrl(): String {
+        val scheme = if (useTls) "https" else "http"
+        val cleanHost = host.trim()
+        val formattedHost = if (cleanHost.contains(':') && !cleanHost.startsWith("[")) {
+            "[$cleanHost]"
+        } else {
+            cleanHost
+        }
+        val root = normalizedRootPath()
+        val pathPrefix = if (root == "/") "" else root
+        return "$scheme://$formattedHost:$port$pathPrefix"
+    }
+}
+
+data class EsclCapabilities(
+    val makeAndModel: String,
+    val colorModes: List<String>,
+    val resolutionsDpi: List<Int>,
+    val sources: List<String>,
+    val formatsSupported: List<String>,
+    val maxWidth300ths: Int,
+    val maxHeight300ths: Int
+)
+
+/**
+ * Clean-room Mopria / PWG eSCL (AirScan) HTTP/HTTPS scanner client.
+ * Uses only platform java.net.HttpURLConnection, javax.net.ssl, and XXE-hardened XML DOM parsing.
+ */
+object EsclScannerClient {
+
+    private const val CONNECT_TIMEOUT_MS = 5_000
+    private const val READ_TIMEOUT_MS = 20_000
+    private const val MAX_XML_BYTES = 2 * 1024 * 1024
+    private const val MAX_SCAN_BYTES = 64 * 1024 * 1024
+    private const val NEXT_DOCUMENT_MAX_ATTEMPTS = 8
+
+    class EsclHttpException(
+        val httpStatus: Int,
+        message: String,
+        val retryAfterHeader: String? = null
+    ) : IllegalStateException(message)
+
+    private val lanSslSocketFactory: SSLSocketFactory by lazy {
+        val trustAll = arrayOf<TrustManager>(object : X509TrustManager {
+            override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {}
+            override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {}
+            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+        })
+        SSLContext.getInstance("TLS").apply {
+            init(null, trustAll, SecureRandom())
+        }.socketFactory
+    }
+
+    private val lanHostnameVerifier = HostnameVerifier { _, _ -> true }
+
+    private fun newSecureDocumentBuilder() = DocumentBuilderFactory.newInstance().apply {
+        isNamespaceAware = true
+        isExpandEntityReferences = false
+        isXIncludeAware = false
+        runCatching { setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true) }
+        runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+        runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
+        runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+        runCatching { setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
+    }.newDocumentBuilder()
+
+    fun parseCapabilitiesXml(xml: String): EsclCapabilities {
+        val trimmed = xml.trim()
+        require(trimmed.isNotEmpty()) { "Empty eSCL ScannerCapabilities XML" }
+        // Reject DTD/entity declarations before parsing across all Android API levels and JVM runtimes.
+        require(!trimmed.contains("<!DOCTYPE", ignoreCase = true) && !trimmed.contains("<!ENTITY", ignoreCase = true)) {
+            "DOCTYPE/ENTITY declarations are forbidden in eSCL XML"
+        }
+
+        val doc = newSecureDocumentBuilder().parse(InputSource(StringReader(trimmed)))
+
+        var makeAndModel = ""
+        val colorModes = linkedSetOf<String>()
+        val resolutions = linkedSetOf<Int>()
+        val sources = linkedSetOf<String>()
+        val formats = linkedSetOf<String>()
+        var maxWidth = 0
+        var maxHeight = 0
+
+        fun visit(node: Node) {
+            if (node.nodeType == Node.ELEMENT_NODE) {
+                val el = node as Element
+                val local = (el.localName ?: el.nodeName.substringAfter(':')).trim()
+                when (local) {
+                    "MakeAndModel" -> {
+                        val text = el.textContent?.trim().orEmpty()
+                        if (makeAndModel.isEmpty() && text.isNotEmpty()) makeAndModel = text
+                    }
+                    "Platen", "PlatenInputCaps" -> sources.add("Platen")
+                    "Adf", "AdfSimplexInputCaps", "AdfDuplexInputCaps" -> sources.add("Feeder")
+                    "Camera", "CameraInputCaps" -> sources.add("Camera")
+                    "InputSource" -> {
+                        val text = el.textContent?.trim().orEmpty()
+                        if (text.isNotEmpty()) sources.add(text)
+                    }
+                    "ColorMode" -> {
+                        val text = el.textContent?.trim().orEmpty()
+                        if (text.isNotEmpty()) colorModes.add(text)
+                    }
+                    "XResolution" -> {
+                        el.textContent?.trim()?.toIntOrNull()?.takeIf { it > 0 }?.let { resolutions.add(it) }
+                    }
+                    "DocumentFormat", "DocumentFormatExt" -> {
+                        val text = el.textContent?.trim().orEmpty()
+                        if (text.isNotEmpty()) formats.add(text)
+                    }
+                    "MaxWidth" -> {
+                        el.textContent?.trim()?.toIntOrNull()?.takeIf { it > 0 }?.let {
+                            maxWidth = max(maxWidth, it)
+                        }
+                    }
+                    "MaxHeight" -> {
+                        el.textContent?.trim()?.toIntOrNull()?.takeIf { it > 0 }?.let {
+                            maxHeight = max(maxHeight, it)
+                        }
+                    }
+                }
+            }
+            val children = node.childNodes
+            for (i in 0 until children.length) {
+                visit(children.item(i))
+            }
+        }
+
+        doc.documentElement?.let { visit(it) }
+
+        return EsclCapabilities(
+            makeAndModel = makeAndModel,
+            colorModes = colorModes.toList(),
+            resolutionsDpi = resolutions.toList().sorted(),
+            sources = sources.toList(),
+            formatsSupported = formats.toList(),
+            maxWidth300ths = maxWidth,
+            maxHeight300ths = maxHeight
+        )
+    }
+
+    fun buildScanSettingsXml(
+        dpi: Int,
+        colorMode: String,
+        source: String,
+        format: String,
+        width300ths: Int,
+        height300ths: Int
+    ): String {
+        val safeDpi = dpi.coerceAtLeast(75)
+        val safeWidth = width300ths.coerceAtLeast(16)
+        val safeHeight = height300ths.coerceAtLeast(16)
+        return buildString {
+            append("""<?xml version="1.0" encoding="UTF-8"?>""")
+            append("\n")
+            append("""<scan:ScanSettings xmlns:scan="http://schemas.hp.com/imaging/escl/2011/05/03" xmlns:pwg="http://www.pwg.org/schemas/2010/12/sm">""")
+            append("\n  <pwg:Version>2.6</pwg:Version>")
+            append("\n  <pwg:ScanRegions>")
+            append("\n    <pwg:ScanRegion>")
+            append("\n      <pwg:ContentRegionUnits>escl:ThreeHundredthsOfInches</pwg:ContentRegionUnits>")
+            append("\n      <pwg:XOffset>0</pwg:XOffset>")
+            append("\n      <pwg:YOffset>0</pwg:YOffset>")
+            append("\n      <pwg:Width>").append(safeWidth).append("</pwg:Width>")
+            append("\n      <pwg:Height>").append(safeHeight).append("</pwg:Height>")
+            append("\n    </pwg:ScanRegion>")
+            append("\n  </pwg:ScanRegions>")
+            append("\n  <pwg:InputSource>").append(escapeXml(source)).append("</pwg:InputSource>")
+            append("\n  <scan:ColorMode>").append(escapeXml(colorMode)).append("</scan:ColorMode>")
+            append("\n  <pwg:DocumentFormat>").append(escapeXml(format)).append("</pwg:DocumentFormat>")
+            append("\n  <scan:XResolution>").append(safeDpi).append("</scan:XResolution>")
+            append("\n  <scan:YResolution>").append(safeDpi).append("</scan:YResolution>")
+            append("\n</scan:ScanSettings>")
+        }
+    }
+
+    internal fun parseScannerStatusSummary(xml: String): String? {
+        val trimmed = xml.trim()
+        if (trimmed.isEmpty() ||
+            trimmed.contains("<!DOCTYPE", ignoreCase = true) ||
+            trimmed.contains("<!ENTITY", ignoreCase = true)
+        ) {
+            return null
+        }
+        val doc = runCatching { newSecureDocumentBuilder().parse(InputSource(StringReader(trimmed))) }.getOrNull()
+            ?: return null
+        var scannerState = ""
+        val reasons = linkedSetOf<String>()
+
+        fun visit(node: Node, insideJobs: Boolean) {
+            var nowInsideJobs = insideJobs
+            if (node.nodeType == Node.ELEMENT_NODE) {
+                val el = node as Element
+                val local = (el.localName ?: el.nodeName.substringAfter(':')).trim()
+                if (local == "Jobs" || local == "JobInfo") {
+                    nowInsideJobs = true
+                } else if (!nowInsideJobs) {
+                    val text = el.textContent?.trim().orEmpty()
+                    when (local) {
+                        "State" -> if (scannerState.isEmpty() && text.isNotEmpty()) scannerState = text
+                        "StateReason" -> if (text.isNotEmpty() && !text.equals("None", ignoreCase = true)) {
+                            reasons.add(text)
+                        }
+                    }
+                }
+            }
+            val children = node.childNodes
+            for (i in 0 until children.length) {
+                visit(children.item(i), nowInsideJobs)
+            }
+        }
+
+        doc.documentElement?.let { visit(it, false) }
+        if (scannerState.isEmpty()) return null
+        return if (reasons.isNotEmpty()) "$scannerState (${reasons.joinToString(", ")})" else scannerState
+    }
+
+    private fun fetchScannerStatusSummary(endpoint: EsclScannerEndpoint): String? = runCatching {
+        val (_, body) = executeHttp(
+            urlString = "${endpoint.baseUrl()}/ScannerStatus",
+            method = "GET",
+            useTls = endpoint.useTls,
+            readTimeoutMs = 4_000,
+            maxBytes = MAX_XML_BYTES
+        )
+        parseScannerStatusSummary(String(body, StandardCharsets.UTF_8))
+    }.getOrNull()
+
+    private suspend fun <T> withShort503Retry(
+        maxAttempts: Int,
+        maxRetryAfterSeconds: Long = 3L,
+        block: () -> T
+    ): T {
+        var lastError: EsclHttpException? = null
+        for (attempt in 1..maxAttempts) {
+            try {
+                return block()
+            } catch (httpErr: EsclHttpException) {
+                lastError = httpErr
+                val headerSeconds = httpErr.retryAfterHeader?.trim()?.toLongOrNull()
+                val withinBudget = headerSeconds == null || headerSeconds <= maxRetryAfterSeconds
+                if (httpErr.httpStatus == 503 && withinBudget && attempt < maxAttempts) {
+                    delay(parseRetryAfterMs(httpErr.retryAfterHeader))
+                    continue
+                }
+                throw httpErr
+            }
+        }
+        throw (lastError ?: IllegalStateException("eSCL request failed"))
+    }
+
+    suspend fun getCapabilities(endpoint: EsclScannerEndpoint): Result<EsclCapabilities> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val url = "${endpoint.baseUrl()}/ScannerCapabilities"
+                val (_, body) = withShort503Retry(maxAttempts = 2) {
+                    executeHttp(
+                        urlString = url,
+                        method = "GET",
+                        useTls = endpoint.useTls,
+                        maxBytes = MAX_XML_BYTES
+                    )
+                }
+                parseCapabilitiesXml(String(body, StandardCharsets.UTF_8))
+            }.onFailure { if (it is CancellationException) throw it }
+        }
+
+    suspend fun scanPage(
+        endpoint: EsclScannerEndpoint,
+        dpi: Int = 300,
+        colorMode: String = "RGB24",
+        source: String = "Platen",
+        format: String = "image/jpeg",
+        width300ths: Int = 2480,
+        height300ths: Int = 3508,
+        onStatus: ((String) -> Unit)? = null
+    ): Result<ByteArray> = withContext(Dispatchers.IO) {
+        var jobUrl: String? = null
+        try {
+            onStatus?.invoke("Connecting to scanner and submitting job...")
+            val scanJobsUrl = "${endpoint.baseUrl()}/ScanJobs"
+            val settingsXml = buildScanSettingsXml(
+                dpi = dpi,
+                colorMode = colorMode,
+                source = source,
+                format = format,
+                width300ths = width300ths,
+                height300ths = height300ths
+            ).toByteArray(StandardCharsets.UTF_8)
+
+            val postResult = withShort503Retry(maxAttempts = 2) {
+                executeHttp(
+                    urlString = scanJobsUrl,
+                    method = "POST",
+                    useTls = endpoint.useTls,
+                    contentType = "text/xml; charset=utf-8",
+                    requestBody = settingsXml,
+                    maxBytes = MAX_XML_BYTES
+                )
+            }
+            val location = postResult.location
+                ?: error("Scanner did not return Location header for ScanJobs")
+            val resolvedJobUrl = resolveJobUrl(scanJobsUrl, location, endpoint)
+            jobUrl = resolvedJobUrl
+
+            onStatus?.invoke("Job accepted. Optical scan head is moving across the glass...")
+            val nextDocUrl = "${resolvedJobUrl.trimEnd('/')}/NextDocument"
+            var lastError: Throwable? = null
+            for (attempt in 1..NEXT_DOCUMENT_MAX_ATTEMPTS) {
+                try {
+                    if (attempt > 1) {
+                        onStatus?.invoke("Waiting for scanner optical pass (attempt $attempt of $NEXT_DOCUMENT_MAX_ATTEMPTS)...")
+                    }
+                    val docResult = executeHttp(
+                        urlString = nextDocUrl,
+                        method = "GET",
+                        useTls = endpoint.useTls,
+                        readTimeoutMs = 45_000,
+                        maxBytes = MAX_SCAN_BYTES
+                    )
+                    onStatus?.invoke("Received scanned image data (${docResult.body.size} bytes). Processing...")
+                    return@withContext Result.success(docResult.body)
+                } catch (httpErr: EsclHttpException) {
+                    lastError = httpErr
+                    if (httpErr.httpStatus == 503 && attempt < NEXT_DOCUMENT_MAX_ATTEMPTS) {
+                        onStatus?.invoke("Scanner busy / warming up (HTTP 503). Retrying in a moment...")
+                        delay(parseRetryAfterMs(httpErr.retryAfterHeader))
+                        continue
+                    }
+                    throw httpErr
+                }
+            }
+            throw (lastError ?: IllegalStateException("Failed to fetch scanned document"))
+        } catch (ce: CancellationException) {
+            jobUrl?.let { cleanupScanJob(it, endpoint.useTls) }
+            throw ce
+        } catch (httpErr: EsclHttpException) {
+            jobUrl?.let { cleanupScanJob(it, endpoint.useTls) }
+            if (httpErr.httpStatus == 503) {
+                val stateSummary = fetchScannerStatusSummary(endpoint)
+                val waitSecs = httpErr.retryAfterHeader?.trim()?.toLongOrNull()
+                val hint = when {
+                    stateSummary != null && waitSecs != null ->
+                        "Scanner busy (HTTP 503, Retry-After ${waitSecs}s, state: $stateSummary). Wait ${waitSecs}s or clear active job on printer."
+                    stateSummary != null ->
+                        "Scanner busy (HTTP 503, state: $stateSummary). Check printer panel or wait and retry."
+                    waitSecs != null ->
+                        "Scanner busy (HTTP 503, Retry-After ${waitSecs}s). Wait ${waitSecs}s or check if another scan/print job is active."
+                    else -> httpErr.message ?: "Scanner busy (HTTP 503)"
+                }
+                return@withContext Result.failure(
+                    EsclHttpException(503, hint, retryAfterHeader = httpErr.retryAfterHeader)
+                )
+            }
+            Result.failure(httpErr)
+        } catch (t: Throwable) {
+            jobUrl?.let { cleanupScanJob(it, endpoint.useTls) }
+            Result.failure(t)
+        }
+    }
+
+    private data class HttpResult(
+        val status: Int,
+        val body: ByteArray,
+        val location: String? = null
+    )
+
+    private fun executeHttp(
+        urlString: String,
+        method: String,
+        useTls: Boolean,
+        contentType: String? = null,
+        requestBody: ByteArray? = null,
+        readTimeoutMs: Int = READ_TIMEOUT_MS,
+        maxBytes: Int = MAX_SCAN_BYTES
+    ): HttpResult {
+        val targetUrl = URL(urlString)
+        val conn = (targetUrl.openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            instanceFollowRedirects = false
+            doInput = true
+            connectTimeout = CONNECT_TIMEOUT_MS
+            readTimeout = readTimeoutMs
+            setRequestProperty("Accept", if (method == "GET") "*/*" else "application/xml, text/xml, */*")
+            setRequestProperty("Accept-Encoding", "identity")
+            setRequestProperty("Connection", "close")
+            setRequestProperty("User-Agent", "OpenPrint/1.0")
+            if (contentType != null) {
+                setRequestProperty("Content-Type", contentType)
+            }
+            if (this is HttpsURLConnection &&
+                (useTls || urlString.startsWith("https://", ignoreCase = true)) &&
+                io.openprint.engine.ipp.IppClient.isPrivateOrLocalHost(targetUrl.host)
+            ) {
+                sslSocketFactory = lanSslSocketFactory
+                hostnameVerifier = lanHostnameVerifier
+            }
+            if (requestBody != null) {
+                doOutput = true
+                setFixedLengthStreamingMode(requestBody.size)
+            }
+        }
+
+        return try {
+            if (requestBody != null) {
+                conn.outputStream.use { out ->
+                    out.write(requestBody)
+                    out.flush()
+                }
+            }
+            val code = conn.responseCode
+            val location = conn.getHeaderField("Location")?.trim()?.takeIf { it.isNotEmpty() }
+            val retryAfter = if (code == 503) {
+                conn.getHeaderField("Retry-After")?.trim()?.takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
+            val stream: InputStream? = if (code in 200..299) conn.inputStream else conn.errorStream
+            val bytes = if (stream != null) {
+                readBounded(stream, if (code in 200..299) maxBytes else minOf(maxBytes, 16 * 1024))
+            } else {
+                ByteArray(0)
+            }
+            if (code == 503) {
+                val secs = retryAfter?.toLongOrNull()
+                val retryLabel = when {
+                    secs != null -> "Retry-After ${secs}s"
+                    retryAfter != null -> "Retry-After $retryAfter"
+                    else -> null
+                }
+                val msg = if (retryLabel != null) {
+                    "Scanner busy (HTTP 503, $retryLabel) for $method $urlString"
+                } else {
+                    "Scanner busy (HTTP 503) for $method $urlString"
+                }
+                throw EsclHttpException(503, msg, retryAfterHeader = retryAfter)
+            }
+            if (code !in 200..299) {
+                throw EsclHttpException(code, "eSCL HTTP $code for $method $urlString")
+            }
+            HttpResult(code, bytes, location)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private suspend fun cleanupScanJob(jobUrl: String, useTls: Boolean) {
+        withContext(NonCancellable) {
+            runCatching {
+                executeHttp(
+                    urlString = jobUrl,
+                    method = "DELETE",
+                    useTls = useTls,
+                    readTimeoutMs = 5_000,
+                    maxBytes = MAX_XML_BYTES
+                )
+            }
+        }
+    }
+
+    internal fun resolveJobUrl(
+        scanJobsUrl: String,
+        locationHeader: String,
+        endpoint: EsclScannerEndpoint
+    ): String {
+        val raw = locationHeader.trim()
+        val resolvedUri = if (!raw.contains('/') && !raw.startsWith("http", ignoreCase = true)) {
+            URI("${scanJobsUrl.trimEnd('/')}/$raw")
+        } else {
+            URI(scanJobsUrl).resolve(raw)
+        }
+        val expectedScheme = if (endpoint.useTls) "https" else "http"
+        val scheme = resolvedUri.scheme?.lowercase().orEmpty()
+        require(scheme == expectedScheme) { "Location scheme mismatch: expected $expectedScheme, got $scheme" }
+        val resolvedHost = resolvedUri.host?.trim()?.trim('[', ']').orEmpty()
+        val expectedHost = endpoint.host.trim().trim('[', ']')
+        require(resolvedHost.equals(expectedHost, ignoreCase = true)) {
+            "Location host mismatch: expected $expectedHost, got $resolvedHost"
+        }
+        val resolvedPort = resolvedUri.port.takeIf { it > 0 } ?: if (scheme == "https") 443 else 80
+        require(resolvedPort == endpoint.port) {
+            "Location port mismatch: expected ${endpoint.port}, got $resolvedPort"
+        }
+        return resolvedUri.toString()
+    }
+
+    private fun parseRetryAfterMs(headerValue: String?): Long {
+        val seconds = headerValue?.trim()?.toLongOrNull() ?: return 500L
+        return (seconds * 1000L).coerceIn(50L, 3_000L)
+    }
+
+    private fun readBounded(stream: InputStream, maxBytes: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        var total = 0
+        stream.use { input ->
+            while (true) {
+                val read = input.read(buf)
+                if (read < 0) break
+                total += read
+                if (total > maxBytes) {
+                    error("eSCL response exceeded $maxBytes bytes limit")
+                }
+                out.write(buf, 0, read)
+            }
+        }
+        return out.toByteArray()
+    }
+
+    private fun escapeXml(value: String): String = buildString(value.length) {
+        for (ch in value) {
+            when (ch) {
+                '&' -> append("&amp;")
+                '<' -> append("&lt;")
+                '>' -> append("&gt;")
+                '"' -> append("&quot;")
+                '\'' -> append("&apos;")
+                else -> append(ch)
+            }
+        }
+    }
+}

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Top Feed Paper Sheet -->
+    <path
+        android:fillColor="#F6F2EA"
+        android:pathData="M37,28h34v13h-34z" />
+    <path
+        android:fillColor="#D8D0C1"
+        android:pathData="M63,28l8,8h-8z" />
+    <!-- Printer Chassis Body -->
+    <path
+        android:fillColor="#BA522B"
+        android:pathData="M30,39h48c2.2,0 4,1.8 4,4v20c0,2.2 -1.8,4 -4,4h-48c-2.2,0 -4,-1.8 -4,-4v-20c0,-2.2 1.8,-4 4,-4z" />
+    <!-- Chassis Shadow / Depth Accent -->
+    <path
+        android:fillColor="#8C391A"
+        android:pathData="M26,62h56v5h-56z" />
+    <!-- Paper Feed Slit -->
+    <path
+        android:fillColor="#18222C"
+        android:pathData="M34,51h40v3.5h-40z" />
+    <!-- Output Paper Sheet -->
+    <path
+        android:fillColor="#F6F2EA"
+        android:pathData="M37,53h34v25h-34z" />
+    <!-- Output Paper Document Printed Lines -->
+    <path
+        android:fillColor="#18222C"
+        android:pathData="M42,61h24v2.2h-24zM42,67h17v2.2h-17zM42,73h21v2.2h-21z" />
+    <!-- Ready Status Indicator LED -->
+    <path
+        android:fillColor="#34A87C"
+        android:pathData="M73,45a2.5,2.5 0 1,0 5,0a2.5,2.5 0 1,0 -5,0z" />
+</vector>

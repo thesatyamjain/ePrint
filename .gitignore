@@ -1,0 +1,27 @@
+# Android & Gradle Build Artifacts
+.gradle/
+build/
+app/build/
+*.apk
+*.aab
+*.ap_
+.kotlin/
+
+# Local Configuration & Credentials
+local.properties
+keystore.properties
+*.jks
+*.keystore
+*.p12
+
+# Temporary & Scratch Files
+*.log
+step_slice*.txt
+
+# IDE & Editor
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+capture.png
