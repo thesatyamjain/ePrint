@@ -150,6 +150,15 @@ class EsclScannerTest {
             rootPath = "/eSCL",
             useTls = true
         )
+        val epsonLocationResolved = EsclScannerClient.resolveJobUrl(
+            "https://192.168.1.33:443/eSCL/ScanJobs",
+            "http://192.168.1.33/eSCL/ScanJobs/9ef25038-6b67-4cac-b6cd-93b3dc35bb60",
+            epsonHttpsEndpoint
+        )
+        assertEquals(
+            "https://192.168.1.33:443/eSCL/ScanJobs/9ef25038-6b67-4cac-b6cd-93b3dc35bb60",
+            epsonLocationResolved
+        )
         val fallbacks = epsonHttpsEndpoint.fallbackEndpoints()
         assertTrue(fallbacks.isNotEmpty())
         assertEquals("http://192.168.1.33:80/eSCL", fallbacks[0].baseUrl())

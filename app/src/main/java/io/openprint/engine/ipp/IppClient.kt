@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
+import java.net.Socket
 import java.net.URL
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
@@ -18,8 +19,10 @@ import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLEngine
 import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.TrustManager
+import javax.net.ssl.X509ExtendedTrustManager
 import javax.net.ssl.X509TrustManager
 
 /**
@@ -52,9 +55,13 @@ object IppClient {
     )
 
     private val lanSslSocketFactory: SSLSocketFactory by lazy {
-        val trustAll = arrayOf<TrustManager>(object : X509TrustManager {
-            override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {}
-            override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {}
+        val trustAll = arrayOf<TrustManager>(object : X509ExtendedTrustManager() {
+            override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+            override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?, socket: Socket?) {}
+            override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?, engine: SSLEngine?) {}
+            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?, socket: Socket?) {}
+            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?, engine: SSLEngine?) {}
             override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
         })
         SSLContext.getInstance("TLS").apply {
@@ -609,7 +616,7 @@ object IppClient {
     }
 
     internal fun isPrivateOrLocalHost(rawHost: String?): Boolean {
-        val host = rawHost?.trim()?.trim('[', ']')?.substringBefore('%')?.lowercase().orEmpty()
+        val host = rawHost?.trim()?.removePrefix("/")?.trim('[', ']')?.substringBefore('%')?.lowercase().orEmpty()
         if (host.isEmpty()) return false
         if (host == "localhost" || host.endsWith(".local") || host.endsWith(".lan") || !host.contains('.')) {
             if (!host.contains(':')) return true

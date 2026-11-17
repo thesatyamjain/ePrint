@@ -11,6 +11,7 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.StringReader
 import java.net.HttpURLConnection
+import java.net.Socket
 import java.net.URI
 import java.net.URL
 import java.nio.charset.StandardCharsets
@@ -19,8 +20,10 @@ import java.security.cert.X509Certificate
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLEngine
 import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.TrustManager
+import javax.net.ssl.X509ExtendedTrustManager
 import javax.net.ssl.X509TrustManager
 import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
@@ -102,7 +105,7 @@ object EsclScannerClient {
     private const val READ_TIMEOUT_MS = 20_000
     private const val MAX_XML_BYTES = 2 * 1024 * 1024
     private const val MAX_SCAN_BYTES = 64 * 1024 * 1024
-    private const val NEXT_DOCUMENT_MAX_ATTEMPTS = 8
+    private const val NEXT_DOCUMENT_MAX_ATTEMPTS = 30
 
     class EsclHttpException(
         val httpStatus: Int,
@@ -111,9 +114,13 @@ object EsclScannerClient {
     ) : IllegalStateException(message)
 
     private val lanSslSocketFactory: SSLSocketFactory by lazy {
-        val trustAll = arrayOf<TrustManager>(object : X509TrustManager {
-            override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {}
-            override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {}
+        val trustAll = arrayOf<TrustManager>(object : X509ExtendedTrustManager() {
+            override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+            override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?, socket: Socket?) {}
+            override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?, engine: SSLEngine?) {}
+            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?, socket: Socket?) {}
+            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?, engine: SSLEngine?) {}
             override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
         })
         SSLContext.getInstance("TLS").apply {
@@ -372,7 +379,9 @@ object EsclScannerClient {
             if (res.isSuccess) return@withContext res
             val ex = res.exceptionOrNull()
             if (ex is CancellationException) throw ex
-            lastFailure = ex
+            if (lastFailure == null || ex !is EsclHttpException || ex.httpStatus != 404) {
+                lastFailure = ex
+            }
             if (ex is EsclHttpException && ex.httpStatus == 503) {
                 break
             }
@@ -579,29 +588,42 @@ object EsclScannerClient {
         endpoint: EsclScannerEndpoint
     ): String {
         val raw = locationHeader.trim()
-        val resolvedUri = if (!raw.contains('/') && !raw.startsWith("http", ignoreCase = true)) {
+        val parsedUri = if (!raw.contains('/') && !raw.startsWith("http", ignoreCase = true)) {
             URI("${scanJobsUrl.trimEnd('/')}/$raw")
         } else {
             URI(scanJobsUrl).resolve(raw)
         }
-        val expectedScheme = if (endpoint.useTls) "https" else "http"
-        val scheme = resolvedUri.scheme?.lowercase().orEmpty()
-        require(scheme == expectedScheme) { "Location scheme mismatch: expected $expectedScheme, got $scheme" }
-        val resolvedHost = resolvedUri.host?.trim()?.trim('[', ']').orEmpty()
+        val resolvedHost = parsedUri.host?.trim()?.trim('[', ']').orEmpty()
         val expectedHost = endpoint.host.trim().trim('[', ']')
-        require(resolvedHost.equals(expectedHost, ignoreCase = true)) {
-            "Location host mismatch: expected $expectedHost, got $resolvedHost"
+        if (resolvedHost.isNotEmpty()) {
+            require(resolvedHost.equals(expectedHost, ignoreCase = true)) {
+                "Location host mismatch: expected $expectedHost, got $resolvedHost"
+            }
         }
-        val resolvedPort = resolvedUri.port.takeIf { it > 0 } ?: if (scheme == "https") 443 else 80
-        require(resolvedPort == endpoint.port) {
-            "Location port mismatch: expected ${endpoint.port}, got $resolvedPort"
+        val uriPort = parsedUri.port.takeIf { it > 0 }
+        if (uriPort != null && uriPort != endpoint.port) {
+            val isStandardSchemePortSwitch = (endpoint.port == 443 && uriPort == 80)
+            require(isStandardSchemePortSwitch) {
+                "Location port mismatch: expected ${endpoint.port}, got $uriPort"
+            }
         }
-        return resolvedUri.toString()
+        // Normalize scheme and port to match the active endpoint connection:
+        // Many MFPs (e.g. Epson L6170) return Location: http://<host>/eSCL/ScanJobs/<uuid> even when connected via HTTPS:443.
+        val scheme = if (endpoint.useTls) "https" else "http"
+        val port = endpoint.port
+        val path = parsedUri.rawPath ?: ""
+        val query = parsedUri.rawQuery?.let { "?$it" } ?: ""
+        val formattedHost = if (expectedHost.contains(':') && !expectedHost.startsWith("[")) {
+            "[$expectedHost]"
+        } else {
+            expectedHost
+        }
+        return "$scheme://$formattedHost:$port$path$query"
     }
 
     private fun parseRetryAfterMs(headerValue: String?): Long {
-        val seconds = headerValue?.trim()?.toLongOrNull() ?: return 500L
-        return (seconds * 1000L).coerceIn(50L, 3_000L)
+        val seconds = headerValue?.trim()?.toLongOrNull() ?: return 1_000L
+        return (seconds * 1000L).coerceIn(500L, 5_000L)
     }
 
     private fun readBounded(stream: InputStream, maxBytes: Int): ByteArray {
