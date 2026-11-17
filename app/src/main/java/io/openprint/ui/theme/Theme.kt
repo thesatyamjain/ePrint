@@ -10,8 +10,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -21,12 +25,23 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -34,11 +49,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -53,6 +71,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -619,3 +639,112 @@ fun Modifier.bouncyClickable(
  * Convenience helper for tabular numerals to prevent layout jitter during live counter/percentage changes.
  */
 fun TextStyle.tabular(): TextStyle = this.copy(fontFeatureSettings = "tnum")
+
+/**
+ * iOS/macOS-style sliding segmented control inside a recessed MatteWell tray,
+ * featuring smooth spring physics, haptic ticks, and an elevated active pill surface.
+ */
+@Composable
+fun <T> StudioSegmentedControl(
+    items: List<T>,
+    selectedItem: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    labelProvider: (T) -> String = { it.toString() }
+) {
+    if (items.isEmpty()) return
+    val selectedIndex = items.indexOf(selectedItem).coerceAtLeast(0)
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(StudioPalette.MatteWell, RoundedCornerShape(StudioPalette.ControlRadius))
+            .border(1.dp, StudioPalette.Hairline, RoundedCornerShape(StudioPalette.ControlRadius))
+            .padding(4.dp)
+    ) {
+        val totalWidth = maxWidth
+        val count = items.size
+        val itemWidth = totalWidth / count
+
+        val animatedIndex by animateFloatAsState(
+            targetValue = selectedIndex.toFloat(),
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioLowBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            ),
+            label = "pill-slide"
+        )
+
+        // Gliding active pill
+        Surface(
+            shape = RoundedCornerShape(StudioPalette.BadgeRadius),
+            color = StudioPalette.SheetSurface,
+            border = BorderStroke(1.dp, StudioPalette.Hairline),
+            shadowElevation = 2.dp,
+            modifier = Modifier
+                .offset(x = itemWidth * animatedIndex)
+                .width(itemWidth)
+                .height(36.dp)
+        ) {}
+
+        // Interactive Segment Labels
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(36.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items.forEachIndexed { index, item ->
+                val isSelected = index == selectedIndex
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
+                        .bouncyClickable(targetScale = 0.96f, role = Role.Tab) { onSelect(item) }
+                ) {
+                    Text(
+                        text = labelProvider(item),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (isSelected) StudioPalette.AccentPressInk else StudioPalette.InkMuted,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Standard tactile option chip for multi-choice discrete attributes.
+ */
+@Composable
+fun StudioChoiceChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(StudioPalette.ControlRadius),
+        color = if (selected) StudioPalette.AccentPressSoft else StudioPalette.PaperCanvas,
+        border = BorderStroke(1.dp, if (selected) StudioPalette.AccentPress else StudioPalette.Hairline),
+        modifier = modifier
+            .clip(RoundedCornerShape(StudioPalette.ControlRadius))
+            .bouncyClickable(targetScale = 0.96f, role = Role.RadioButton, onClick = onClick)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) StudioPalette.AccentPressInk else StudioPalette.InkPrimary,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+        )
+    }
+}
+

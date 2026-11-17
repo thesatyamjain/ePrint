@@ -134,8 +134,10 @@ import io.openprint.engine.raster.PageRenderer
 import kotlin.math.roundToInt
 import io.openprint.ui.theme.OpenPrintTheme
 import io.openprint.ui.theme.PreviewGesturePhysics
+import io.openprint.ui.theme.StudioChoiceChip
 import io.openprint.ui.theme.StudioIcons
 import io.openprint.ui.theme.StudioPalette
+import io.openprint.ui.theme.StudioSegmentedControl
 import io.openprint.ui.theme.enableStudioEdgeToEdge
 import io.openprint.ui.theme.bouncyClickable
 import io.openprint.ui.theme.detectZoomPanGestures
@@ -1591,14 +1593,14 @@ class MainActivity : ComponentActivity() {
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 PickerButton(
-                                    label = "Pick File",
+                                    label = "Files",
                                     onClick = onPickAnyFile,
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     StudioIcons.Document(tint = StudioPalette.InkPrimary, size = 18.dp)
                                 }
                                 PickerButton(
-                                    label = "Pick Photo",
+                                    label = "Photos",
                                     onClick = onPickPhoto,
                                     modifier = Modifier.weight(1f)
                                 ) {
@@ -1962,10 +1964,11 @@ class MainActivity : ComponentActivity() {
                 Spacer(Modifier.width(6.dp))
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Medium,
                     color = StudioPalette.InkPrimary,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -2591,72 +2594,13 @@ class MainActivity : ComponentActivity() {
         modifier: Modifier = Modifier,
         labelProvider: (T) -> String = { it.toString() }
     ) {
-        if (items.isEmpty()) return
-        val selectedIndex = items.indexOf(selectedItem).coerceAtLeast(0)
-
-        BoxWithConstraints(
-            modifier = modifier
-                .fillMaxWidth()
-                .background(StudioPalette.MatteWell, RoundedCornerShape(StudioPalette.ControlRadius))
-                .border(1.dp, StudioPalette.Hairline, RoundedCornerShape(StudioPalette.ControlRadius))
-                .padding(4.dp)
-        ) {
-            val totalWidth = maxWidth
-            val count = items.size
-            val itemWidth = totalWidth / count
-
-            val animatedIndex by animateFloatAsState(
-                targetValue = selectedIndex.toFloat(),
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioLowBouncy,
-                    stiffness = Spring.StiffnessMediumLow
-                ),
-                label = "pill-slide"
-            )
-
-            // Gliding active pill
-            Surface(
-                shape = RoundedCornerShape(StudioPalette.BadgeRadius),
-                color = StudioPalette.SheetSurface,
-                border = BorderStroke(1.dp, StudioPalette.Hairline),
-                shadowElevation = 2.dp,
-                modifier = Modifier
-                    .offset(x = itemWidth * animatedIndex)
-                    .width(itemWidth)
-                    .height(36.dp)
-            ) {}
-
-            // Interactive Segment Labels
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(36.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                items.forEachIndexed { index, item ->
-                    val isSelected = index == selectedIndex
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
-                            .bouncyClickable(targetScale = 0.96f, role = Role.Tab) { onSelect(item) }
-                    ) {
-                        Text(
-                            text = labelProvider(item),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (isSelected) StudioPalette.AccentPressInk else StudioPalette.InkMuted,
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 4.dp)
-                        )
-                    }
-                }
-            }
-        }
+        StudioSegmentedControl(
+            items = items,
+            selectedItem = selectedItem,
+            onSelect = onSelect,
+            modifier = modifier,
+            labelProvider = labelProvider
+        )
     }
 
     @Composable
@@ -3283,21 +3227,7 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun OptionChip(label: String, selected: Boolean, onClick: () -> Unit) {
-        Surface(
-            shape = RoundedCornerShape(StudioPalette.ControlRadius),
-            color = if (selected) StudioPalette.AccentPressSoft else StudioPalette.PaperCanvas,
-            border = BorderStroke(1.dp, if (selected) StudioPalette.AccentPress else StudioPalette.Hairline),
-            modifier = Modifier
-                .clip(RoundedCornerShape(StudioPalette.ControlRadius))
-                .bouncyClickable(targetScale = 0.96f, onClick = onClick)
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (selected) StudioPalette.AccentPressInk else StudioPalette.InkPrimary,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-            )
-        }
+        StudioChoiceChip(label = label, selected = selected, onClick = onClick)
     }
 
     @Composable

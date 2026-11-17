@@ -120,8 +120,10 @@ import io.openprint.engine.scan.DocumentScanProcessor
 import io.openprint.engine.scan.EsclCapabilities
 import io.openprint.engine.scan.EsclScannerClient
 import io.openprint.engine.scan.EsclScannerEndpoint
+import io.openprint.ui.theme.StudioChoiceChip
 import io.openprint.ui.theme.StudioIcons
 import io.openprint.ui.theme.StudioPalette
+import io.openprint.ui.theme.StudioSegmentedControl
 import io.openprint.ui.theme.pressDamp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -891,7 +893,7 @@ private fun FlatbedScannerCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     dpiOptions.forEach { dpi ->
-                        ScannerChoiceChip(
+                        StudioChoiceChip(
                             label = ScanCaptureHelpers.formatDpiLabel(dpi),
                             selected = selectedDpi == dpi,
                             onClick = { onSelectDpi(dpi) }
@@ -900,34 +902,54 @@ private fun FlatbedScannerCard(
                 }
 
                 Text("Color Mode", style = MaterialTheme.typography.labelMedium, color = StudioPalette.InkMuted)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    colorOptions.forEach { mode ->
-                        ScannerChoiceChip(
-                            label = ScanCaptureHelpers.formatColorModeLabel(mode),
-                            selected = selectedColorMode.equals(mode, ignoreCase = true),
-                            onClick = { onSelectColorMode(mode) }
-                        )
+                if (colorOptions.size in 2..3) {
+                    val activeColor = colorOptions.firstOrNull { it.equals(selectedColorMode, ignoreCase = true) } ?: colorOptions.first()
+                    StudioSegmentedControl(
+                        items = colorOptions,
+                        selectedItem = activeColor,
+                        onSelect = { onSelectColorMode(it) },
+                        labelProvider = { ScanCaptureHelpers.formatColorModeLabel(it) }
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        colorOptions.forEach { mode ->
+                            StudioChoiceChip(
+                                label = ScanCaptureHelpers.formatColorModeLabel(mode),
+                                selected = selectedColorMode.equals(mode, ignoreCase = true),
+                                onClick = { onSelectColorMode(mode) }
+                            )
+                        }
                     }
                 }
 
                 Text("Scanner Source", style = MaterialTheme.typography.labelMedium, color = StudioPalette.InkMuted)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    sourceOptions.forEach { src ->
-                        ScannerChoiceChip(
-                            label = ScanCaptureHelpers.formatSourceLabel(src),
-                            selected = selectedSource.equals(src, ignoreCase = true),
-                            onClick = { onSelectSource(src) }
-                        )
+                if (sourceOptions.size in 2..3) {
+                    val activeSource = sourceOptions.firstOrNull { it.equals(selectedSource, ignoreCase = true) } ?: sourceOptions.first()
+                    StudioSegmentedControl(
+                        items = sourceOptions,
+                        selectedItem = activeSource,
+                        onSelect = { onSelectSource(it) },
+                        labelProvider = { ScanCaptureHelpers.formatSourceLabel(it) }
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        sourceOptions.forEach { src ->
+                            StudioChoiceChip(
+                                label = ScanCaptureHelpers.formatSourceLabel(src),
+                                selected = selectedSource.equals(src, ignoreCase = true),
+                                onClick = { onSelectSource(src) }
+                            )
+                        }
                     }
                 }
 
@@ -1629,46 +1651,11 @@ private fun ScannerChoiceChip(
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    var isPressed by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.94f else 1.0f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioLowBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
-        label = "chipScale"
+    StudioChoiceChip(
+        label = label,
+        selected = selected,
+        onClick = onClick
     )
-
-    Surface(
-        shape = RoundedCornerShape(StudioPalette.ControlRadius),
-        color = if (selected) StudioPalette.AccentPressSoft else StudioPalette.PaperCanvas,
-        border = BorderStroke(1.dp, if (selected) StudioPalette.AccentPress else StudioPalette.Hairline),
-        modifier = Modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onPress = {
-                        isPressed = true
-                        try {
-                            tryAwaitRelease()
-                        } finally {
-                            isPressed = false
-                        }
-                    },
-                    onTap = { onClick() }
-                )
-            }
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (selected) StudioPalette.AccentPressInk else StudioPalette.InkPrimary,
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
-        )
-    }
 }
 
 @Composable
