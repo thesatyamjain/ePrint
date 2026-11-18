@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenPrint Studio · Driverless LAN Print and Scan for Android</title>
+  <meta name="description" content="Direct local printing and scanning for Android over standard IPP and eSCL. No cloud relay, no accounts, 1.38 MB.">
+  <link rel="preconnect" href="https://api.fontshare.com" crossorigin>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://api.fontshare.com/v2/css?f[]=cabinet-grotesk@800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;1,7..72,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body class="grained">
+
+  <!-- Masthead Navigation -->
+  <header class="masthead">
+    <div class="container masthead__inner">
+      <a href="#" class="masthead__brand">
+        <span>OpenPrint Studio</span>
+        <span class="masthead__tag">Android LAN utility</span>
+      </a>
+      <div class="masthead__actions">
+        <a href="#topology" class="btn btn--secondary">Protocols</a>
+        <a href="https://github.com/ePrint/ePrint/releases" class="btn btn--primary">Get APK</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero: Corridor Posture -->
+    <section class="hero">
+      <div class="container hero__grid">
+        <div class="hero__copy">
+          <h1 class="hero__head">
+            <span class="misreg" data-text="Driverless">Driverless</span> LAN printing for Android.
+          </h1>
+          <p class="hero__lede">
+            Zero cloud servers, zero proprietary drivers, direct local network communication.
+          </p>
+          <div class="hero__actions">
+            <a href="https://github.com/ePrint/ePrint/releases" class="btn btn--primary">Download Release APK</a>
+            <a href="#comparison" class="btn btn--secondary">See the contrast</a>
+          </div>
+          <div class="hero__meta">
+            <span class="hero__meta-item">Version 1.0.0</span>
+            <span class="hero__meta-sep">/</span>
+            <span class="hero__meta-item">1.38 MB APK</span>
+            <span class="hero__meta-sep">/</span>
+            <span class="hero__meta-item">Android 8.0+</span>
+          </div>
+        </div>
+
+        <div class="corridor-plate">
+          <div class="corridor-plate__head">
+            <span class="corridor-plate__title">Local transport channel</span>
+            <span class="corridor-plate__spec">Direct LAN sockets</span>
+          </div>
+          <div class="corridor-flow">
+            <div class="flow-node">
+              <span class="flow-node__label">Android client</span>
+              <span class="flow-node__port">OpenPrint Studio</span>
+            </div>
+            <div class="flow-node flow-node--accent">
+              <span class="flow-node__label">IPP Spooler &amp; eSCL Scanner</span>
+              <span class="flow-node__port">Ports 631 / 443</span>
+            </div>
+            <div class="flow-node">
+              <span class="flow-node__label">Network printer / scanner</span>
+              <span class="flow-node__port">Mopria &amp; AirPrint target</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Topology Map Section -->
+    <section id="topology" class="section">
+      <div class="container">
+        <div class="section__header">
+          <h2 class="section__title">Standard protocol architecture</h2>
+          <p class="section__sub">Three direct local connections that replace vendor background daemons.</p>
+        </div>
+
+        <div class="topology-grid">
+          <div class="topology-card">
+            <h3 class="topology-card__title">1. Zero-config mDNS</h3>
+            <p class="topology-card__body">
+              Discovers printers and flatbed scanners on your local subnet using standard Multicast DNS. No account signup, no cloud pairing.
+            </p>
+          </div>
+
+          <div class="topology-card">
+            <h3 class="topology-card__title">2. Standard IPP everywhere</h3>
+            <p class="topology-card__body">
+              Sends rasterized PWG, PDF, and URF jobs directly to port 631 with live job cancellation and capability negotiation.
+            </p>
+          </div>
+
+          <div class="topology-card">
+            <h3 class="topology-card__title">3. Direct eSCL scanner</h3>
+            <p class="topology-card__body">
+              Controls flatbed platen and ADF hardware directly over HTTP/HTTPS, with live 4-corner perspective cropping and PDF export.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- The Contrast: Real Metrics -->
+    <section id="comparison" class="section">
+      <div class="container">
+        <div class="section__header">
+          <h2 class="section__title">The bloatware contrast</h2>
+          <p class="section__sub">Measured against official manufacturer print apps.</p>
+        </div>
+
+        <div class="contrast-grid">
+          <div class="contrast-plate contrast-plate--bloat">
+            <div class="contrast-stat contrast-stat--muted">
+              <span class="contrast-stat__num">80+</span>
+              <span class="contrast-stat__unit">MB download</span>
+            </div>
+            <ul class="contrast-list">
+              <li class="contrast-list__item">Mandatory account login and cloud registration</li>
+              <li class="contrast-list__item">Background telemetry services and trackers</li>
+              <li class="contrast-list__item">Vendor lock-in per brand</li>
+              <li class="contrast-list__item">Cloud routing for local documents</li>
+            </ul>
+          </div>
+
+          <div class="contrast-plate contrast-plate--openprint">
+            <div class="contrast-stat contrast-stat--accent">
+              <span class="contrast-stat__num">1.38</span>
+              <span class="contrast-stat__unit">MB APK</span>
+            </div>
+            <ul class="contrast-list">
+              <li class="contrast-list__item">Zero logins, zero accounts, zero cloud servers</li>
+              <li class="contrast-list__item">Zero analytics, zero tracking, strict local subnet</li>
+              <li class="contrast-list__item">Universal compatibility across HP, Epson, Canon, Brother</li>
+              <li class="contrast-list__item">Open source Apache-2.0 clean codebase</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Letter Close Footer -->
+  <footer class="footer">
+    <div class="container letter-close">
+      <h3 class="letter-close__head">Clean tools for physical paper.</h3>
+      <p class="letter-close__body">
+        OpenPrint Studio was built because printing a PDF from your phone to a printer sitting five feet away should never require creating an account, accepting privacy policies, or routing your documents through remote cloud servers.
+      </p>
+      <div class="letter-close__actions">
+        <a href="https://github.com/ePrint/ePrint/releases" class="btn btn--primary">Get release APK</a>
+        <a href="https://github.com/ePrint/ePrint" class="btn btn--secondary">Source on GitHub</a>
+      </div>
+      <p class="letter-close__sign">OpenPrint Studio · Open-source local printing project</p>
+    </div>
+  </footer>
+
+</body>
+</html>

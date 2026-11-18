@@ -1,0 +1,27 @@
+[
+ {
+  "date": "2026-11-18",
+  "mode": "build",
+  "shape": "Map / Diagram",
+  "theme": "riso",
+  "axes": "light/grotesk-heavy/chromatic-pink",
+  "hero": "Corridor",
+  "nav": "masthead",
+  "footer": "letter close",
+  "imagery": "product",
+  "photos": [],
+  "entry": "docs/index.html",
+  "fingerprint": "openprint-studio-riso-b84755",
+  "sections": [
+   "hero",
+   "topology",
+   "contrast",
+   "footer"
+  ],
+  "signature": "two-drum riso overprint",
+  "waived": [
+   "38iii"
+  ],
+  "prompt": "OpenPrint Studio driverless local LAN printing and scanning app for Android"
+ }
+]
