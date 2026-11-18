@@ -584,6 +584,14 @@ fun ScanAndCaptureSheet(
             onRemovePage = { page ->
                 onScanPagesChange(scanPages.filterNot { it.id == page.id })
             },
+            onMovePage = { from, to ->
+                if (from in scanPages.indices && to in scanPages.indices && from != to) {
+                    val list = scanPages.toMutableList()
+                    val item = list.removeAt(from)
+                    list.add(to, item)
+                    onScanPagesChange(list)
+                }
+            },
             onExportPdf = { exportPdfLauncher.launch("OpenPrint_Scan.pdf") },
             onPrintBitmaps = onPrintBitmaps
         )
@@ -1376,6 +1384,7 @@ private fun MultiPageQueueCard(
     onToggleHighContrast: (CapturedScanPage) -> Unit,
     onRotatePage: (CapturedScanPage) -> Unit,
     onRemovePage: (CapturedScanPage) -> Unit,
+    onMovePage: (fromIndex: Int, toIndex: Int) -> Unit,
     onExportPdf: () -> Unit,
     onPrintBitmaps: (List<Bitmap>) -> Unit
 ) {
@@ -1512,6 +1521,21 @@ private fun MultiPageQueueCard(
                                         .horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
+                                    if (idx > 0) {
+                                        ScannerChoiceChip(
+                                            label = "Move Up",
+                                            selected = false,
+                                            onClick = { onMovePage(idx, idx - 1) }
+                                        )
+                                    }
+                                    if (idx < scanPages.size - 1) {
+                                        ScannerChoiceChip(
+                                            label = "Move Down",
+                                            selected = false,
+                                            onClick = { onMovePage(idx, idx + 1) }
+                                        )
+                                    }
+
                                     // Adjust Edges Chip
                                     ScannerChoiceChip(
                                         label = "Adjust Edges",
