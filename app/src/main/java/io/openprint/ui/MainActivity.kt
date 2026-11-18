@@ -2679,29 +2679,37 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Page Range (Prominent when multi-page document is loaded)
+                // Pages / Page Range (Always visible in Print Setup)
+                val hasDoc = docInfo != null
                 val totalPages = docInfo?.pageCount ?: 1
-                if (totalPages > 1) {
-                    val currentPageNum = (currentPageIndex + 1).coerceIn(1, totalPages)
-                    val isAll = options.pageRangeSpec.isBlank()
-                    val isCurrentOnly = options.pageRangeSpec.trim() == "$currentPageNum"
-                    val isCustom = !isAll && !isCurrentOnly
-                    var showCustomInput by rememberSaveable(docInfo) { mutableStateOf(isCustom) }
+                val currentPageNum = (currentPageIndex + 1).coerceIn(1, totalPages)
+                val isAll = options.pageRangeSpec.isBlank()
+                val isCurrentOnly = hasDoc && totalPages > 1 && options.pageRangeSpec.trim() == "$currentPageNum"
+                val isCustom = !isAll && !isCurrentOnly
+                var showCustomInput by rememberSaveable(docInfo) { mutableStateOf(isCustom) }
 
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OptionStripLabel("Pages to Print")
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OptionChip(
-                                label = "All ($totalPages)",
-                                selected = isAll && !showCustomInput,
-                                onClick = {
-                                    showCustomInput = false
-                                    onChange(options.copy(pageRangeSpec = ""))
-                                }
-                            )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OptionStripLabel("Pages")
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val allLabel = when {
+                            !hasDoc -> "All Pages"
+                            totalPages == 1 -> "All (1 Page)"
+                            else -> "All ($totalPages)"
+                        }
+                        OptionChip(
+                            label = allLabel,
+                            selected = isAll && !showCustomInput,
+                            onClick = {
+                                showCustomInput = false
+                                onChange(options.copy(pageRangeSpec = ""))
+                            }
+                        )
+                        if (hasDoc && totalPages > 1) {
                             OptionChip(
                                 label = "Current ($currentPageNum)",
                                 selected = isCurrentOnly && !showCustomInput,
@@ -2710,51 +2718,61 @@ class MainActivity : ComponentActivity() {
                                     onChange(options.copy(pageRangeSpec = "$currentPageNum"))
                                 }
                             )
-                            OptionChip(
-                                label = if (isCustom && options.pageRangeSpec.isNotBlank()) "Range: ${options.pageRangeSpec}" else "Custom...",
-                                selected = showCustomInput || isCustom,
-                                onClick = {
-                                    showCustomInput = true
-                                }
-                            )
                         }
+                        OptionChip(
+                            label = if (isCustom && options.pageRangeSpec.isNotBlank()) {
+                                if (options.pageRangeSpec.length > 8) "Range: ${options.pageRangeSpec.take(7)}…" else "Range: ${options.pageRangeSpec}"
+                            } else {
+                                "Custom..."
+                            },
+                            selected = showCustomInput || isCustom,
+                            onClick = {
+                                showCustomInput = true
+                            }
+                        )
+                    }
 
-                        if (showCustomInput || isCustom) {
-                            val rangeValid = PageRenderer.isValidPageRangeSpec(options.pageRangeSpec, totalPages)
-                            OutlinedTextField(
-                                value = options.pageRangeSpec,
-                                onValueChange = { onChange(options.copy(pageRangeSpec = it)) },
-                                placeholder = { Text("e.g. 1-3, 5") },
-                                singleLine = true,
-                                isError = options.pageRangeSpec.isNotBlank() && !rangeValid,
-                                supportingText = {
-                                    val msg = when {
-                                        options.pageRangeSpec.isBlank() -> "Enter page numbers or ranges (e.g. 1-3, 5)"
-                                        !rangeValid -> "Invalid range: enter 1..$totalPages"
-                                        else -> "Selected $selectedPageCount of $totalPages page(s)"
-                                    }
-                                    Text(msg)
-                                },
-                                trailingIcon = {
-                                    if (options.pageRangeSpec.isNotBlank()) {
-                                        TextButton(onClick = {
-                                            onChange(options.copy(pageRangeSpec = ""))
-                                            showCustomInput = false
-                                        }) {
-                                            Text("Reset", color = StudioPalette.AccentPressInk, style = MaterialTheme.typography.labelSmall)
-                                        }
-                                    }
-                                },
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = StudioPalette.AccentPress,
-                                    unfocusedBorderColor = StudioPalette.Hairline,
-                                    errorBorderColor = StudioPalette.AlertVenetian,
-                                    focusedTextColor = StudioPalette.InkPrimary,
-                                    unfocusedTextColor = StudioPalette.InkPrimary
-                                ),
-                                modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
-                            )
+                    if (showCustomInput || isCustom) {
+                        val rangeValid = if (hasDoc) {
+                            PageRenderer.isValidPageRangeSpec(options.pageRangeSpec, totalPages)
+                        } else {
+                            PageRenderer.isValidPageRangeSpec(options.pageRangeSpec, 9999)
                         }
+                        OutlinedTextField(
+                            value = options.pageRangeSpec,
+                            onValueChange = { onChange(options.copy(pageRangeSpec = it)) },
+                            placeholder = { Text("e.g. 1-3, 5") },
+                            singleLine = true,
+                            isError = options.pageRangeSpec.isNotBlank() && !rangeValid,
+                            supportingText = {
+                                val msg = when {
+                                    options.pageRangeSpec.isBlank() -> "Enter page numbers or ranges (e.g. 1-3, 5)"
+                                    !rangeValid && hasDoc -> "Invalid range: enter 1..$totalPages"
+                                    !rangeValid && !hasDoc -> "Invalid range format: e.g. 1-3, 5"
+                                    hasDoc -> "Selected $selectedPageCount of $totalPages page(s)"
+                                    else -> "Range set to: ${options.pageRangeSpec}"
+                                }
+                                Text(msg)
+                            },
+                            trailingIcon = {
+                                if (options.pageRangeSpec.isNotBlank()) {
+                                    TextButton(onClick = {
+                                        onChange(options.copy(pageRangeSpec = ""))
+                                        showCustomInput = false
+                                    }) {
+                                        Text("Reset", color = StudioPalette.AccentPressInk, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = StudioPalette.AccentPress,
+                                unfocusedBorderColor = StudioPalette.Hairline,
+                                errorBorderColor = StudioPalette.AlertVenetian,
+                                focusedTextColor = StudioPalette.InkPrimary,
+                                unfocusedTextColor = StudioPalette.InkPrimary
+                            ),
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                        )
                     }
                 }
 
