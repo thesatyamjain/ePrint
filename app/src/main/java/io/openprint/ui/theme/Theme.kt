@@ -28,6 +28,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -684,14 +685,14 @@ fun <T> StudioSegmentedControl(
             modifier = Modifier
                 .offset(x = itemWidth * animatedIndex)
                 .width(itemWidth)
-                .height(36.dp)
+                .height(38.dp)
         ) {}
 
         // Interactive Segment Labels
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(36.dp),
+                .height(38.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             items.forEachIndexed { index, item ->
@@ -738,13 +739,18 @@ fun StudioChoiceChip(
             .clip(RoundedCornerShape(StudioPalette.ControlRadius))
             .bouncyClickable(targetScale = 0.96f, role = Role.RadioButton, onClick = onClick)
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) StudioPalette.AccentPressInk else StudioPalette.InkPrimary,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-        )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.defaultMinSize(minHeight = 38.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (selected) StudioPalette.AccentPressInk else StudioPalette.InkPrimary,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+            )
+        }
     }
 }
 

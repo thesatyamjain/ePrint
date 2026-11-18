@@ -46,6 +46,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -100,6 +101,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -124,6 +126,7 @@ import io.openprint.ui.theme.StudioChoiceChip
 import io.openprint.ui.theme.StudioIcons
 import io.openprint.ui.theme.StudioPalette
 import io.openprint.ui.theme.StudioSegmentedControl
+import io.openprint.ui.theme.bouncyClickable
 import io.openprint.ui.theme.pressDamp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -1283,8 +1286,8 @@ private fun DocumentEdgeAdjusterDialog(
 
                         Box(
                             modifier = Modifier
-                                .offset(x = (pinOffset.x - 18).dp, y = (pinOffset.y - 18).dp)
-                                .size(36.dp)
+                                .offset(x = (pinOffset.x - 24).dp, y = (pinOffset.y - 24).dp)
+                                .size(48.dp)
                                 .graphicsLayer {
                                     scaleX = pinScale
                                     scaleY = pinScale
@@ -1562,14 +1565,22 @@ private fun MultiPageQueueCard(
                                         shape = RoundedCornerShape(StudioPalette.ControlRadius),
                                         color = StudioPalette.AlertVenetianSoft,
                                         border = BorderStroke(1.dp, StudioPalette.AlertVenetian.copy(alpha = 0.35f)),
-                                        modifier = Modifier.clickable { onRemovePage(page) }
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(StudioPalette.ControlRadius))
+                                            .bouncyClickable(targetScale = 0.96f, role = Role.Button) { onRemovePage(page) }
                                     ) {
-                                        Text(
-                                            text = "Remove",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = StudioPalette.AlertVenetian,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                                        )
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.defaultMinSize(minHeight = 38.dp)
+                                        ) {
+                                            Text(
+                                                text = "Remove",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                color = StudioPalette.AlertVenetian,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }

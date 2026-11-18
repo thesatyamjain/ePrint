@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -1030,7 +1031,9 @@ class MainActivity : ComponentActivity() {
                 .bouncyClickable(targetScale = 0.96f, role = Role.Button, onClick = onClick)
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 42.dp)
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
             ) {
@@ -1957,7 +1960,9 @@ class MainActivity : ComponentActivity() {
                 .bouncyClickable(targetScale = 0.96f, role = Role.Button, onClick = onClick)
         ) {
             Row(
-                modifier = Modifier.padding(vertical = 11.dp, horizontal = 6.dp),
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 44.dp)
+                    .padding(vertical = 10.dp, horizontal = 6.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -3237,7 +3242,7 @@ class MainActivity : ComponentActivity() {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(width = 38.dp, height = 34.dp)
+                    .size(width = 40.dp, height = 38.dp)
             ) {
                 icon()
             }
