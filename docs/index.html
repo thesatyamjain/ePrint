@@ -60,7 +60,7 @@
           <div class="corridor-flow">
             <div class="flow-node">
               <span class="flow-node__label">Android client</span>
-              <span class="flow-node__port">OpenPrint Studio</span>
+              <span class="flow-node__port">OpenPrint Studio · 1.38 MB</span>
             </div>
             <div class="flow-node flow-node--accent">
               <span class="flow-node__label">IPP Spooler &amp; eSCL Scanner</span>
@@ -87,21 +87,21 @@
           <div class="topology-card">
             <h3 class="topology-card__title">1. Zero-config mDNS</h3>
             <p class="topology-card__body">
-              Discovers printers and flatbed scanners on your local subnet using standard Multicast DNS. No account signup, no cloud pairing.
+              Discovers Bonjour and Avahi printers and scanners across your local subnet via multicast query packets. Zero cloud accounts, zero registration servers, instant IP resolution.
             </p>
           </div>
 
           <div class="topology-card">
             <h3 class="topology-card__title">2. Standard IPP everywhere</h3>
             <p class="topology-card__body">
-              Sends rasterized PWG, PDF, and URF jobs directly to port 631 with live job cancellation and capability negotiation.
+              Streams rasterized PWG, PDF, URF, and ESC/P-R payloads directly to port 631 with live page range filtering, duplex control, and real-time IPP Cancel-Job abortion.
             </p>
           </div>
 
           <div class="topology-card">
             <h3 class="topology-card__title">3. Direct eSCL scanner</h3>
             <p class="topology-card__body">
-              Controls flatbed platen and ADF hardware directly over HTTP/HTTPS, with live 4-corner perspective cropping and PDF export.
+              Controls flatbed platen and ADF hardware directly over Apple AirScan HTTP. Features 4-point perspective cropping, manual deskewing, and multi-page batch queue reordering.
             </p>
           </div>
         </div>
@@ -124,9 +124,9 @@
             </div>
             <ul class="contrast-list">
               <li class="contrast-list__item">Mandatory account login and cloud registration</li>
-              <li class="contrast-list__item">Background telemetry services and trackers</li>
-              <li class="contrast-list__item">Vendor lock-in per brand</li>
-              <li class="contrast-list__item">Cloud routing for local documents</li>
+              <li class="contrast-list__item">Background telemetry services and cloud trackers</li>
+              <li class="contrast-list__item">Vendor lock-in per manufacturer brand</li>
+              <li class="contrast-list__item">Remote cloud relay for local physical documents</li>
             </ul>
           </div>
 
@@ -138,7 +138,7 @@
             <ul class="contrast-list">
               <li class="contrast-list__item">Zero logins, zero accounts, zero cloud servers</li>
               <li class="contrast-list__item">Zero analytics, zero tracking, strict local subnet</li>
-              <li class="contrast-list__item">Universal compatibility across HP, Epson, Canon, Brother</li>
+              <li class="contrast-list__item">Universal driverless IPP and eSCL standard protocols</li>
               <li class="contrast-list__item">Open source Apache-2.0 clean codebase</li>
             </ul>
           </div>
