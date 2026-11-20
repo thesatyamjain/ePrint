@@ -88,18 +88,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -132,7 +136,9 @@ import io.openprint.engine.model.PrinterCapabilities
 import io.openprint.engine.model.PrinterTransport
 import io.openprint.engine.model.UserFacingErrorFormatter
 import io.openprint.engine.raster.PageRenderer
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import io.openprint.ui.theme.OpenPrintTheme
 import io.openprint.ui.theme.PreviewGesturePhysics
 import io.openprint.ui.theme.StudioChoiceChip
@@ -1629,110 +1635,21 @@ class MainActivity : ComponentActivity() {
                         )
                     } else {
                         val paperAspect = previewAspectRatio(options.paperSize, options.orientation)
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            // Realistic Paper Sheet (Click to Zoom)
-                            Surface(
-                                shape = RoundedCornerShape(2.dp),
-                                color = Color.White,
-                                shadowElevation = 6.dp,
-                                border = BorderStroke(1.dp, StudioPalette.Hairline),
-                                modifier = Modifier
-                                    .fillMaxWidth(if (paperAspect > 1f) 0.92f else 0.72f)
-                                    .heightIn(min = 180.dp, max = 340.dp)
-                                    .aspectRatio(paperAspect)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .bouncyClickable(
-                                        targetScale = 0.98f,
-                                        onClick = {
-                                            if (previewBitmap != null && !previewBitmap.isRecycled) {
-                                                showZoomInspect = true
-                                            }
-                                        }
-                                    )
-                            ) {
-                                Box(modifier = Modifier.fillMaxSize()) {
-                                    AnimatedContent(
-                                        targetState = pageIndex to previewBitmap,
-                                        transitionSpec = {
-                                            val targetPage = targetState.first
-                                            val initialPage = initialState.first
-                                            if (targetPage > initialPage) {
-                                                (slideInHorizontally(
-                                                    animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow),
-                                                    initialOffsetX = { it }
-                                                ) + fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))) togetherWith
-                                                (slideOutHorizontally(
-                                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                                                    targetOffsetX = { -it / 3 }
-                                                ) + fadeOut())
-                                            } else if (targetPage < initialPage) {
-                                                (slideInHorizontally(
-                                                    animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow),
-                                                    initialOffsetX = { -it }
-                                                ) + fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))) togetherWith
-                                                (slideOutHorizontally(
-                                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                                                    targetOffsetX = { it / 3 }
-                                                ) + fadeOut())
-                                            } else {
-                                                fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) togetherWith
-                                                fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
-                                            }
-                                        },
-                                        label = "page-preview"
-                                    ) { (_, bmp) ->
-                                        if (bmp != null && !bmp.isRecycled) {
-                                            val monoFilter = if (options.colorMode == ColorMode.MONOCHROME) {
-                                                ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
-                                            } else {
-                                                null
-                                            }
-                                            Image(
-                                                bitmap = bmp.asImageBitmap(),
-                                                contentDescription = "Sheet ${pageIndex + 1} preview",
-                                                contentScale = ContentScale.Fit,
-                                                colorFilter = monoFilter,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        } else {
-                                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                                if (previewLoading) {
-                                                    CircularProgressIndicator(strokeWidth = 2.dp, color = StudioPalette.AccentPress)
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    // Subtle safe margin boundary overlay
-                                    if (options.fitToPage && !options.borderless) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .padding(5.dp)
-                                                .border(
-                                                    width = 1.dp,
-                                                    color = StudioPalette.AccentPress.copy(alpha = 0.22f),
-                                                    shape = RoundedCornerShape(1.dp)
-                                                )
-                                        )
-                                    }
-
-                                    if (previewLoading && previewBitmap != null) {
-                                        CircularProgressIndicator(
-                                            strokeWidth = 2.dp,
-                                            color = StudioPalette.AccentPress,
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .padding(8.dp)
-                                                .size(18.dp)
-                                        )
-                                    }
+                        RealisticPageCurlPreview(
+                            pageIndex = pageIndex,
+                            outputPageCount = outputPageCount,
+                            previewBitmap = previewBitmap,
+                            previewLoading = previewLoading,
+                            options = options,
+                            paperAspect = paperAspect,
+                            dragAccumulator = dragAccumulator,
+                            isDuplex = isDuplex,
+                            onInspectZoom = {
+                                if (previewBitmap != null && !previewBitmap.isRecycled) {
+                                    showZoomInspect = true
                                 }
                             }
-                        }
+                        )
                     }
                 }
 
@@ -1976,6 +1893,327 @@ class MainActivity : ComponentActivity() {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+        }
+    }
+
+    @Composable
+    private fun RealisticPageCurlPreview(
+        pageIndex: Int,
+        outputPageCount: Int,
+        previewBitmap: Bitmap?,
+        previewLoading: Boolean,
+        options: PrintJobOptions,
+        paperAspect: Float,
+        dragAccumulator: Float,
+        isDuplex: Boolean,
+        onInspectZoom: () -> Unit,
+        modifier: Modifier = Modifier
+    ) {
+        val density = LocalDensity.current
+        var displayedPageIndex by remember { mutableIntStateOf(pageIndex) }
+        var previousBitmap by remember { mutableStateOf<Bitmap?>(null) }
+        var currentBitmap by remember { mutableStateOf<Bitmap?>(previewBitmap) }
+        var curlType by remember { mutableIntStateOf(1) } // 1 = forward, -1 = backward, 2 = duplex flip
+        val curlAnim = remember { Animatable(0f) }
+
+        LaunchedEffect(previewBitmap) {
+            if (previewBitmap != null && !previewBitmap.isRecycled) {
+                currentBitmap = previewBitmap
+            }
+        }
+
+        LaunchedEffect(pageIndex) {
+            if (pageIndex != displayedPageIndex) {
+                val oldIdx = displayedPageIndex
+                val newIdx = pageIndex
+                val isDuplexFlip = isDuplex && (oldIdx / 2 == newIdx / 2)
+
+                curlType = when {
+                    isDuplexFlip -> 2
+                    newIdx > oldIdx -> 1
+                    else -> -1
+                }
+
+                previousBitmap = currentBitmap ?: previewBitmap
+                displayedPageIndex = newIdx
+
+                curlAnim.snapTo(0f)
+                curlAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(
+                        dampingRatio = 0.82f,
+                        stiffness = 280f
+                    )
+                )
+                previousBitmap = null
+            }
+        }
+
+        val isAnimating = curlAnim.isRunning
+        val isDragging = !isAnimating && abs(dragAccumulator) > 1f
+        val effectiveP = when {
+            isAnimating -> curlAnim.value
+            isDragging -> {
+                if (dragAccumulator < 0f && pageIndex < outputPageCount - 1) {
+                    (-dragAccumulator / 220f).coerceIn(0f, 0.75f)
+                } else if (dragAccumulator > 0f && pageIndex > 0) {
+                    (dragAccumulator / 220f).coerceIn(0f, 0.75f)
+                } else 0f
+            }
+            else -> 0f
+        }
+        val effectiveCurlType = when {
+            isAnimating -> curlType
+            isDragging -> if (dragAccumulator < 0f) 1 else -1
+            else -> 1
+        }
+
+        val sheetWidthFraction = if (paperAspect > 1f) 0.92f else 0.72f
+        val sheetModifier = Modifier
+            .fillMaxWidth(sheetWidthFraction)
+            .heightIn(min = 180.dp, max = 340.dp)
+            .aspectRatio(paperAspect)
+
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = modifier.fillMaxWidth()
+        ) {
+            if (effectiveP <= 0.001f || (effectiveCurlType != 2 && previousBitmap == null && !isDragging)) {
+                // Static Single Sheet View
+                PaperSheetSurface(
+                    bitmap = currentBitmap ?: previewBitmap,
+                    pageIndex = pageIndex,
+                    previewLoading = previewLoading,
+                    options = options,
+                    modifier = sheetModifier
+                        .clip(RoundedCornerShape(2.dp))
+                        .bouncyClickable(
+                            targetScale = 0.98f,
+                            onClick = onInspectZoom
+                        )
+                )
+            } else if (effectiveCurlType == 2) {
+                // Duplex 3D Center-Axis Flip View
+                val rotationYVal = 180f * effectiveP
+                val elevationVal = (6.dp + (8.dp * sin(effectiveP * Math.PI.toFloat()))).coerceAtLeast(0.dp)
+                val isShowingFront = rotationYVal <= 90f
+                val activeBmp = if (isShowingFront) (previousBitmap ?: currentBitmap) else (currentBitmap ?: previewBitmap)
+
+                Box(
+                    modifier = sheetModifier
+                        .graphicsLayer {
+                            cameraDistance = 16f * density.density
+                            transformOrigin = TransformOrigin(0.5f, 0.5f)
+                            rotationY = rotationYVal
+                            shadowElevation = elevationVal.toPx()
+                        }
+                        .clip(RoundedCornerShape(2.dp))
+                        .bouncyClickable(targetScale = 0.98f, onClick = onInspectZoom)
+                ) {
+                    PaperSheetSurface(
+                        bitmap = activeBmp,
+                        pageIndex = if (isShowingFront) displayedPageIndex else pageIndex,
+                        previewLoading = previewLoading,
+                        options = options,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(
+                                if (!isShowingFront) Modifier.graphicsLayer { scaleX = -1f } else Modifier
+                            )
+                    )
+
+                    // Specular light sheen passing over the rotating paper
+                    val sheenIntensity = (sin(effectiveP * Math.PI.toFloat()) * 0.45f).coerceIn(0f, 0.5f)
+                    if (sheenIntensity > 0.01f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            Color.White.copy(alpha = sheenIntensity),
+                                            Color.Transparent
+                                        ),
+                                        startX = 0f,
+                                        endX = Float.POSITIVE_INFINITY
+                                    )
+                                )
+                        )
+                    }
+                }
+            } else {
+                // 3D Realistic Page Curl (Forward or Backward)
+                val isForward = effectiveCurlType == 1
+
+                // 1. Bottom Revealed Sheet (Lands on platen)
+                Box(
+                    modifier = sheetModifier
+                        .clip(RoundedCornerShape(2.dp))
+                ) {
+                    PaperSheetSurface(
+                        bitmap = currentBitmap ?: previewBitmap,
+                        pageIndex = pageIndex,
+                        previewLoading = previewLoading,
+                        options = options,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    // Cast shadow from the curling top sheet
+                    val shadowAlpha = (sin(effectiveP * Math.PI.toFloat()) * 0.4f).coerceIn(0f, 0.45f)
+                    if (shadowAlpha > 0.01f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        colors = if (isForward) {
+                                            listOf(
+                                                Color.Black.copy(alpha = shadowAlpha),
+                                                Color.Black.copy(alpha = shadowAlpha * 0.3f),
+                                                Color.Transparent
+                                            )
+                                        } else {
+                                            listOf(
+                                                Color.Transparent,
+                                                Color.Black.copy(alpha = shadowAlpha * 0.3f),
+                                                Color.Black.copy(alpha = shadowAlpha)
+                                            )
+                                        }
+                                    )
+                                )
+                        )
+                    }
+                }
+
+                // 2. Curling Top Sheet (Peeling off the stack)
+                if (effectiveP < 0.98f) {
+                    val rotY = if (isForward) -115f * effectiveP else -115f * (1f - effectiveP)
+                    val lift = sin(effectiveP * Math.PI.toFloat())
+                    val liftElevation = (6.dp + (10.dp * lift)).coerceAtLeast(0.dp)
+                    val transXOffset = if (isForward) -0.05f * effectiveP else 0.05f * (1f - effectiveP)
+
+                    Box(
+                        modifier = sheetModifier
+                            .graphicsLayer {
+                                cameraDistance = 16f * density.density
+                                transformOrigin = if (isForward) TransformOrigin(0f, 0.5f) else TransformOrigin(1f, 0.5f)
+                                rotationY = rotY
+                                translationX = size.width * transXOffset
+                                shadowElevation = liftElevation.toPx()
+                            }
+                            .clip(RoundedCornerShape(2.dp))
+                            .drawWithContent {
+                                drawContent()
+
+                                // Cylinder ridge shadow and specular apex highlight
+                                if (effectiveP > 0.02f && effectiveP < 0.98f) {
+                                    val ridgeX = if (isForward) size.width * (1f - effectiveP * 0.85f) else size.width * (effectiveP * 0.85f)
+                                    val ridgeWidth = size.width * 0.22f
+
+                                    // Dynamic crease inner shadow
+                                    drawRect(
+                                        brush = Brush.horizontalGradient(
+                                            colors = listOf(
+                                                Color.Transparent,
+                                                Color.Black.copy(alpha = 0.32f * lift),
+                                                Color.Transparent
+                                            ),
+                                            startX = (ridgeX - ridgeWidth).coerceAtLeast(0f),
+                                            endX = (ridgeX + ridgeWidth).coerceAtMost(size.width)
+                                        )
+                                    )
+
+                                    // Specular paper highlight along cylinder peak
+                                    drawLine(
+                                        color = Color.White.copy(alpha = 0.52f * lift),
+                                        start = Offset(ridgeX, 0f),
+                                        end = Offset(ridgeX, size.height),
+                                        strokeWidth = 2.dp.toPx()
+                                    )
+
+                                    // Physical paper backside when turned past 90 degrees
+                                    if (rotY < -90f) {
+                                        drawRect(Color(0xFFFCF9F4).copy(alpha = 0.92f))
+                                    }
+                                }
+                            }
+                    ) {
+                        PaperSheetSurface(
+                            bitmap = previousBitmap ?: currentBitmap ?: previewBitmap,
+                            pageIndex = displayedPageIndex,
+                            previewLoading = false,
+                            options = options,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun PaperSheetSurface(
+        bitmap: Bitmap?,
+        pageIndex: Int,
+        previewLoading: Boolean,
+        options: PrintJobOptions,
+        modifier: Modifier = Modifier
+    ) {
+        Surface(
+            shape = RoundedCornerShape(2.dp),
+            color = Color.White,
+            shadowElevation = 6.dp,
+            border = BorderStroke(1.dp, StudioPalette.Hairline),
+            modifier = modifier
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (bitmap != null && !bitmap.isRecycled) {
+                    val monoFilter = if (options.colorMode == ColorMode.MONOCHROME) {
+                        ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+                    } else {
+                        null
+                    }
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = "Sheet ${pageIndex + 1} preview",
+                        contentScale = ContentScale.Fit,
+                        colorFilter = monoFilter,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                        if (previewLoading) {
+                            CircularProgressIndicator(strokeWidth = 2.dp, color = StudioPalette.AccentPress)
+                        }
+                    }
+                }
+
+                // Subtle safe margin boundary overlay
+                if (options.fitToPage && !options.borderless) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(5.dp)
+                            .border(
+                                width = 1.dp,
+                                color = StudioPalette.AccentPress.copy(alpha = 0.22f),
+                                shape = RoundedCornerShape(1.dp)
+                            )
+                    )
+                }
+
+                if (previewLoading && bitmap != null) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        color = StudioPalette.AccentPress,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp)
+                            .size(18.dp)
+                    )
+                }
             }
         }
     }
