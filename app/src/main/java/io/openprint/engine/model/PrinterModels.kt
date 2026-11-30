@@ -9,7 +9,12 @@ enum class PrinterTransport(val label: String) {
     IPP("IPP (631)"),
     IPPS("IPPS TLS (443)"),
     RAW_ESCPR("Raw TCP 9100 (ESC/P-R)"),
-    USB_ESCPR("USB OTG (ESC/P-R)")
+    RAW_PCL("Raw TCP 9100 (PCL5)"),
+    RAW_POSTSCRIPT("Raw TCP 9100 (PostScript)"),
+    USB_ESCPR("USB OTG (ESC/P-R)"),
+    USB_PCL("USB OTG (PCL5)"),
+    USB_POSTSCRIPT("USB OTG (PostScript)"),
+    BT_ESCPOS("Bluetooth (ESC/POS)")
 }
 
 enum class PaperSize(
@@ -165,6 +170,9 @@ data class PrinterCapabilities(
     val supportsPwgRaster: Boolean
         get() = matchesFormat("image/pwg-raster")
 
+    val supportsUrf: Boolean
+        get() = matchesFormat("image/urf")
+
     val supportsJpeg: Boolean
         get() = matchesFormat("image/jpeg")
 
@@ -204,13 +212,20 @@ data class DiscoveredPrinter(
     val makeAndModel: String = "",
     val uuid: String? = null,
     val capabilities: PrinterCapabilities? = null,
-    val usbDeviceName: String? = null
+    val usbDeviceName: String? = null,
+    val bluetoothAddress: String? = null
 ) {
     val isIpps: Boolean
         get() = transport == PrinterTransport.IPPS || port == 443
 
     val isUsb: Boolean
-        get() = transport == PrinterTransport.USB_ESCPR || !usbDeviceName.isNullOrBlank()
+        get() = transport == PrinterTransport.USB_ESCPR ||
+            transport == PrinterTransport.USB_PCL ||
+            transport == PrinterTransport.USB_POSTSCRIPT ||
+            !usbDeviceName.isNullOrBlank()
+
+    val isBluetooth: Boolean
+        get() = transport == PrinterTransport.BT_ESCPOS || !bluetoothAddress.isNullOrBlank()
 
     fun normalizedPath(): String {
         val trimmed = resourcePath.trim()

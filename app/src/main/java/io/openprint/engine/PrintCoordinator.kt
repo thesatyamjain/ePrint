@@ -9,6 +9,7 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.os.ParcelFileDescriptor
+import io.openprint.engine.bt.BluetoothEscposTransport
 import io.openprint.engine.discovery.PrinterStore
 import io.openprint.engine.ipp.IppClient
 import io.openprint.engine.model.ColorMode
@@ -24,9 +25,13 @@ import io.openprint.engine.model.PrintJobOptions
 import io.openprint.engine.model.PrinterCapabilities
 import io.openprint.engine.model.PrinterTransport
 import io.openprint.engine.model.UserFacingErrorFormatter
+import io.openprint.engine.raster.EscposEncoder
 import io.openprint.engine.raster.EscprEncoder
 import io.openprint.engine.raster.PageRenderer
+import io.openprint.engine.raster.Pcl5Encoder
+import io.openprint.engine.raster.PostScriptEncoder
 import io.openprint.engine.raster.PwgRasterEncoder
+import io.openprint.engine.raster.UrfEncoder
 import io.openprint.engine.usb.UsbPrinterTransport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -56,9 +61,15 @@ object PrintCoordinator {
     enum class WirePlan(val label: String) {
         IPP_PDF("IPP (application/pdf)"),
         IPP_PWG_RASTER("IPP (image/pwg-raster)"),
+        IPP_URF("IPP (image/urf)"),
         IPP_JPEG("IPP (image/jpeg)"),
         RAW_9100_ESCPR("Raw TCP 9100 (ESC/P-R)"),
-        USB_ESCPR("USB OTG (ESC/P-R)")
+        RAW_9100_PCL("Raw TCP 9100 (PCL5)"),
+        RAW_9100_PS("Raw TCP 9100 (PostScript)"),
+        USB_ESCPR("USB OTG (ESC/P-R)"),
+        USB_PCL("USB OTG (PCL5)"),
+        USB_PS("USB OTG (PostScript)"),
+        BT_ESCPOS("Bluetooth (ESC/POS)")
     }
 
     private data class ResolvedTarget(
@@ -74,18 +85,31 @@ object PrintCoordinator {
         allowEscprFallback: Boolean,
         preferredTransport: PrinterTransport? = null
     ): WirePlan {
-        if (printer.isUsb || preferredTransport == PrinterTransport.USB_ESCPR) {
-            return WirePlan.USB_ESCPR
+        if (printer.isBluetooth || preferredTransport == PrinterTransport.BT_ESCPOS) {
+            return WirePlan.BT_ESCPOS
         }
         val chosenTransport = preferredTransport ?: printer.transport
-        if (chosenTransport == PrinterTransport.RAW_ESCPR) {
-            return WirePlan.RAW_9100_ESCPR
+        if (printer.isUsb || chosenTransport == PrinterTransport.USB_ESCPR ||
+            chosenTransport == PrinterTransport.USB_PCL || chosenTransport == PrinterTransport.USB_POSTSCRIPT
+        ) {
+            return when (chosenTransport) {
+                PrinterTransport.USB_PCL, PrinterTransport.RAW_PCL -> WirePlan.USB_PCL
+                PrinterTransport.USB_POSTSCRIPT, PrinterTransport.RAW_POSTSCRIPT -> WirePlan.USB_PS
+                else -> WirePlan.USB_ESCPR
+            }
+        }
+        when (chosenTransport) {
+            PrinterTransport.RAW_ESCPR -> return WirePlan.RAW_9100_ESCPR
+            PrinterTransport.RAW_PCL -> return WirePlan.RAW_9100_PCL
+            PrinterTransport.RAW_POSTSCRIPT -> return WirePlan.RAW_9100_PS
+            else -> {}
         }
 
         if (capabilities != null) {
             return when {
                 isPdfSource && capabilities.supportsPdf -> WirePlan.IPP_PDF
                 capabilities.supportsPwgRaster -> WirePlan.IPP_PWG_RASTER
+                capabilities.supportsUrf -> WirePlan.IPP_URF
                 capabilities.supportsJpeg -> WirePlan.IPP_JPEG
                 allowEscprFallback -> WirePlan.RAW_9100_ESCPR
                 else -> WirePlan.IPP_PWG_RASTER
@@ -337,7 +361,17 @@ object PrintCoordinator {
         printer: DiscoveredPrinter,
         preferredTransport: PrinterTransport?
     ): ResolvedTarget {
-        if (printer.isUsb || preferredTransport == PrinterTransport.USB_ESCPR || preferredTransport == PrinterTransport.RAW_ESCPR) {
+        val chosen = preferredTransport ?: printer.transport
+        val isDirectStream = printer.isUsb ||
+            printer.isBluetooth ||
+            chosen == PrinterTransport.USB_ESCPR ||
+            chosen == PrinterTransport.USB_PCL ||
+            chosen == PrinterTransport.USB_POSTSCRIPT ||
+            chosen == PrinterTransport.RAW_ESCPR ||
+            chosen == PrinterTransport.RAW_PCL ||
+            chosen == PrinterTransport.RAW_POSTSCRIPT ||
+            chosen == PrinterTransport.BT_ESCPOS
+        if (isDirectStream) {
             return ResolvedTarget(printer, printer.capabilities)
         }
         printer.capabilities?.let { return ResolvedTarget(printer, it) }
@@ -519,6 +553,64 @@ object PrintCoordinator {
                 }
             }
 
+            WirePlan.IPP_URF -> {
+                val clamped = IppClient.clampOptionsToCapabilities(options, printer.capabilities)
+                val urfOptions = clamped.copy(dpi = clamped.dpi.coerceAtMost(300))
+                val targetW = urfOptions.paperSize.effectiveWidth(urfOptions.dpi, urfOptions.orientation)
+                val targetH = urfOptions.paperSize.effectiveHeight(urfOptions.dpi, urfOptions.orientation)
+                val pixels = IntArray(targetW * targetH)
+                val urfFile = File.createTempFile("openprint_urf_", ".bin", context.cacheDir)
+                try {
+                    BufferedOutputStream(FileOutputStream(urfFile), 32768).use { fOut ->
+                        UrfEncoder.writeStreamHeader(fOut, totalPages)
+                        for (pageIdx in 0 until totalPages) {
+                            currentCoroutineContext().ensureActive()
+                            onState(
+                                JobState.Sending(
+                                    page = pageIdx + 1,
+                                    totalPages = totalPages,
+                                    progress = (pageIdx.toFloat() / totalPages.coerceAtLeast(1)) * 0.45f,
+                                    transportLabel = "Rasterizing ${plan.label}"
+                                )
+                            )
+                            val bmp = renderPage(pageIdx, urfOptions, targetW, targetH)
+                                ?: error("Failed to render page ${pageIdx + 1}")
+                            try {
+                                bmp.getPixels(pixels, 0, targetW, 0, 0, targetW, targetH)
+                            } finally {
+                                bmp.recycle()
+                            }
+                            UrfEncoder.writePage(fOut, targetW, targetH, pixels, urfOptions)
+                        }
+                    }
+                    val totalBytes = urfFile.length()
+                    val res = IppClient.printDocument(
+                        printer = printer,
+                        documentFormat = "image/urf",
+                        options = urfOptions,
+                        payloadLength = totalBytes
+                    ) { out ->
+                        streamFileWithProgress(out, urfFile, isJobCancelled) { sent ->
+                            val txFrac = if (totalBytes > 0L) sent.toFloat() / totalBytes else 1f
+                            onState(
+                                JobState.Sending(
+                                    page = totalPages,
+                                    totalPages = totalPages,
+                                    progress = (0.45f + txFrac * 0.55f).coerceIn(0f, 1f),
+                                    bytesSent = sent,
+                                    totalBytes = totalBytes,
+                                    transportLabel = plan.label
+                                )
+                            )
+                        }
+                    }.getOrThrow()
+                    if (!res.success) error(res.statusMessage)
+                    awaitIppJobCompletion(printer, res, knownTotalPages = totalPages, onState = onState)
+                } finally {
+                    urfFile.delete()
+                }
+            }
+
             WirePlan.IPP_JPEG -> {
                 val targetW = options.paperSize.effectiveWidth(options.dpi, options.orientation)
                 val targetH = options.paperSize.effectiveHeight(options.dpi, options.orientation)
@@ -625,6 +717,94 @@ object PrintCoordinator {
                             )
                         }
                         EscprEncoder.writeJobEnd(countingOut, duplexEnabled = escprOptions.duplexMode != DuplexMode.SIMPLEX)
+                        countingOut.flush()
+                    }
+                }
+                onState(JobState.Completed("Sent $totalPages page(s) via ${plan.label}"))
+            }
+
+            WirePlan.RAW_9100_PCL, WirePlan.USB_PCL,
+            WirePlan.RAW_9100_PS, WirePlan.USB_PS,
+            WirePlan.BT_ESCPOS -> {
+                if ((plan == WirePlan.USB_PCL || plan == WirePlan.USB_PS) &&
+                    !UsbPrinterTransport.hasPermission(context, printer)
+                ) {
+                    onState(JobState.Preparing("Waiting for USB printer permission..."))
+                    if (!UsbPrinterTransport.ensurePermission(context, printer)) {
+                        error("USB permission denied for ${printer.name}")
+                    }
+                }
+                val clamped = IppClient.clampOptionsToCapabilities(options, printer.capabilities)
+                val targetDpi = when (plan) {
+                    WirePlan.BT_ESCPOS -> EscposEncoder.THERMAL_DPI
+                    WirePlan.RAW_9100_PCL, WirePlan.USB_PCL -> Pcl5Encoder.PCL_DEFAULT_DPI
+                    else -> PostScriptEncoder.PS_DEFAULT_DPI
+                }
+                val effectiveOptions = clamped.copy(dpi = targetDpi)
+                val targetW: Int
+                val targetH: Int
+                if (plan == WirePlan.BT_ESCPOS) {
+                    targetW = if (effectiveOptions.paperSize == PaperSize.A5) {
+                        EscposEncoder.WIDTH_58MM_PX
+                    } else {
+                        EscposEncoder.WIDTH_80MM_PX
+                    }
+                    val aspectH = (targetW * (effectiveOptions.paperSize.heightMm.toFloat() /
+                        effectiveOptions.paperSize.widthMm.coerceAtLeast(1))).toInt()
+                    targetH = aspectH.coerceIn(128, 2400)
+                } else {
+                    targetW = effectiveOptions.paperSize.effectiveWidth(targetDpi, effectiveOptions.orientation)
+                    targetH = effectiveOptions.paperSize.effectiveHeight(targetDpi, effectiveOptions.orientation)
+                }
+                val pixels = IntArray(targetW * targetH)
+
+                withContext(Dispatchers.IO) {
+                    val outerContext = currentCoroutineContext()
+                    withEscprOutputStream(context, printer, plan) { baseOut ->
+                        val countingOut = CountingOutputStream(baseOut)
+                        when (plan) {
+                            WirePlan.BT_ESCPOS -> EscposEncoder.writeInit(countingOut)
+                            WirePlan.RAW_9100_PCL, WirePlan.USB_PCL -> Pcl5Encoder.writeJobHeader(countingOut, effectiveOptions)
+                            else -> PostScriptEncoder.writeJobHeader(countingOut, effectiveOptions, totalPages)
+                        }
+                        for (pageIdx in 0 until totalPages) {
+                            outerContext.ensureActive()
+                            onState(
+                                JobState.Sending(
+                                    page = pageIdx + 1,
+                                    totalPages = totalPages,
+                                    progress = pageIdx.toFloat() / totalPages.coerceAtLeast(1),
+                                    bytesSent = countingOut.bytesWritten,
+                                    transportLabel = plan.label
+                                )
+                            )
+                            val bmp = renderPage(pageIdx, effectiveOptions, targetW, targetH)
+                                ?: error("Failed to render page ${pageIdx + 1}")
+                            try {
+                                bmp.getPixels(pixels, 0, targetW, 0, 0, targetW, targetH)
+                            } finally {
+                                bmp.recycle()
+                            }
+                            when (plan) {
+                                WirePlan.BT_ESCPOS -> EscposEncoder.writeRasterImage(countingOut, targetW, targetH, pixels)
+                                WirePlan.RAW_9100_PCL, WirePlan.USB_PCL -> Pcl5Encoder.writePageRaster(countingOut, targetW, targetH, pixels)
+                                else -> PostScriptEncoder.writePageRaster(countingOut, pageIdx + 1, targetW, targetH, pixels, effectiveOptions)
+                            }
+                            onState(
+                                JobState.Sending(
+                                    page = pageIdx + 1,
+                                    totalPages = totalPages,
+                                    progress = (pageIdx + 1).toFloat() / totalPages.coerceAtLeast(1),
+                                    bytesSent = countingOut.bytesWritten,
+                                    transportLabel = plan.label
+                                )
+                            )
+                        }
+                        when (plan) {
+                            WirePlan.BT_ESCPOS -> EscposEncoder.writeFeedAndCut(countingOut)
+                            WirePlan.RAW_9100_PCL, WirePlan.USB_PCL -> Pcl5Encoder.writeJobEnd(countingOut)
+                            else -> PostScriptEncoder.writeJobEnd(countingOut)
+                        }
                         countingOut.flush()
                     }
                 }
@@ -997,6 +1177,62 @@ object PrintCoordinator {
                 }
             }
 
+            WirePlan.IPP_URF -> {
+                val clamped = IppClient.clampOptionsToCapabilities(options, printer.capabilities)
+                val urfOptions = clamped.copy(dpi = clamped.dpi.coerceAtMost(300))
+                val targetW = urfOptions.paperSize.pixelWidth(urfOptions.dpi)
+                val targetH = urfOptions.paperSize.pixelHeight(urfOptions.dpi)
+                val pixels = IntArray(targetW * targetH)
+                val urfFile = File.createTempFile("openprint_sys_urf_", ".bin", context.cacheDir)
+                try {
+                    val pages = mutableListOf<Bitmap>()
+                    PageRenderer.renderPfdPagesToBitmaps(
+                        pfd = pfd,
+                        targetWidth = targetW,
+                        targetHeight = targetH,
+                        fitInside = !urfOptions.borderless && urfOptions.fitToPage
+                    ) { _, _, bmp ->
+                        if (isCombinedCancelled()) return@renderPfdPagesToBitmaps false
+                        pages.add(bmp.copy(Bitmap.Config.ARGB_8888, false))
+                        true
+                    }
+                    if (isCombinedCancelled()) {
+                        pages.forEach { it.recycle() }
+                        throw CancellationException("Cancelled")
+                    }
+                    if (pages.isEmpty()) error("Document contains no printable pages")
+                    try {
+                        BufferedOutputStream(FileOutputStream(urfFile), 32768).use { fOut ->
+                            UrfEncoder.writeStreamHeader(fOut, pages.size)
+                            pages.forEachIndexed { idx, bmp ->
+                                onProgress(idx.toFloat() / pages.size * 0.45f, "Rasterizing URF ${idx + 1}/${pages.size}")
+                                bmp.getPixels(pixels, 0, targetW, 0, 0, targetW, targetH)
+                                UrfEncoder.writePage(fOut, targetW, targetH, pixels, urfOptions)
+                            }
+                        }
+                    } finally {
+                        pages.forEach { it.recycle() }
+                    }
+                    val totalBytes = urfFile.length()
+                    val res = IppClient.printDocument(
+                        printer = printer,
+                        documentFormat = "image/urf",
+                        options = urfOptions,
+                        payloadLength = totalBytes
+                    ) { out ->
+                        streamFileWithProgress(out, urfFile, isCombinedCancelled) { sent ->
+                            val f = if (totalBytes > 0L) sent.toFloat() / totalBytes else 1f
+                            onProgress(0.5f + f * 0.45f, "Sending URF (${(f * 100).toInt()}%)")
+                        }
+                    }.getOrThrow()
+                    if (!res.success) error(res.statusMessage)
+                    onProgress(1f, res.statusMessage)
+                    res.statusMessage
+                } finally {
+                    urfFile.delete()
+                }
+            }
+
             WirePlan.IPP_JPEG -> {
                 var sentPages = 0
                 PageRenderer.renderPfdPagesToBitmaps(
@@ -1078,8 +1314,77 @@ object PrintCoordinator {
                 onProgress(1f, "Printed $sentPages page(s) via ${plan.label}")
                 "Printed $sentPages page(s) via ${plan.label}"
             }
+
+            WirePlan.RAW_9100_PCL, WirePlan.USB_PCL,
+            WirePlan.RAW_9100_PS, WirePlan.USB_PS,
+            WirePlan.BT_ESCPOS -> {
+                if ((plan == WirePlan.USB_PCL || plan == WirePlan.USB_PS) &&
+                    !UsbPrinterTransport.hasPermission(context, printer)
+                ) {
+                    if (!UsbPrinterTransport.ensurePermission(context, printer)) {
+                        error("USB permission denied for ${printer.name}")
+                    }
+                }
+                val clamped = IppClient.clampOptionsToCapabilities(options, printer.capabilities)
+                val targetDpi = when (plan) {
+                    WirePlan.BT_ESCPOS -> EscposEncoder.THERMAL_DPI
+                    WirePlan.RAW_9100_PCL, WirePlan.USB_PCL -> Pcl5Encoder.PCL_DEFAULT_DPI
+                    else -> PostScriptEncoder.PS_DEFAULT_DPI
+                }
+                val effectiveOptions = clamped.copy(dpi = targetDpi)
+                val targetW = if (plan == WirePlan.BT_ESCPOS) {
+                    EscposEncoder.WIDTH_80MM_PX
+                } else {
+                    effectiveOptions.paperSize.pixelWidth(targetDpi)
+                }
+                val targetH = if (plan == WirePlan.BT_ESCPOS) {
+                    (targetW * (effectiveOptions.paperSize.heightMm.toFloat() /
+                        effectiveOptions.paperSize.widthMm.coerceAtLeast(1))).toInt().coerceIn(128, 2400)
+                } else {
+                    effectiveOptions.paperSize.pixelHeight(targetDpi)
+                }
+                val pixels = IntArray(targetW * targetH)
+                var sentPages = 0
+                withEscprOutputStream(context, printer, plan) { out ->
+                    when (plan) {
+                        WirePlan.BT_ESCPOS -> EscposEncoder.writeInit(out)
+                        WirePlan.RAW_9100_PCL, WirePlan.USB_PCL -> Pcl5Encoder.writeJobHeader(out, effectiveOptions)
+                        else -> PostScriptEncoder.writeJobHeader(out, effectiveOptions, 1)
+                    }
+                    PageRenderer.renderPfdPagesToBitmaps(
+                        pfd = pfd,
+                        targetWidth = targetW,
+                        targetHeight = targetH,
+                        fitInside = !effectiveOptions.borderless && escprFitToPage(effectiveOptions)
+                    ) { idx, total, bmp ->
+                        if (isCombinedCancelled()) return@renderPfdPagesToBitmaps false
+                        onProgress(idx.toFloat() / total.coerceAtLeast(1), "Sending ${plan.label} page ${idx + 1} of $total")
+                        bmp.getPixels(pixels, 0, targetW, 0, 0, targetW, targetH)
+                        when (plan) {
+                            WirePlan.BT_ESCPOS -> EscposEncoder.writeRasterImage(out, targetW, targetH, pixels)
+                            WirePlan.RAW_9100_PCL, WirePlan.USB_PCL -> Pcl5Encoder.writePageRaster(out, targetW, targetH, pixels)
+                            else -> PostScriptEncoder.writePageRaster(out, idx + 1, targetW, targetH, pixels, effectiveOptions)
+                        }
+                        sentPages++
+                        onProgress(sentPages.toFloat() / total.coerceAtLeast(1), "Sent page $sentPages of $total")
+                        true
+                    }
+                    if (isCombinedCancelled()) throw CancellationException("Cancelled")
+                    if (sentPages == 0) error("Document contains no printable pages")
+                    when (plan) {
+                        WirePlan.BT_ESCPOS -> EscposEncoder.writeFeedAndCut(out)
+                        WirePlan.RAW_9100_PCL, WirePlan.USB_PCL -> Pcl5Encoder.writeJobEnd(out)
+                        else -> PostScriptEncoder.writeJobEnd(out)
+                    }
+                    out.flush()
+                }
+                onProgress(1f, "Printed $sentPages page(s) via ${plan.label}")
+                "Printed $sentPages page(s) via ${plan.label}"
+            }
         }
     }
+
+    private fun escprFitToPage(options: PrintJobOptions): Boolean = options.fitToPage
 
     /**
      * Executes printer maintenance (`Nozzle Check`, `Head Cleaning`, `Power Ink Flush`, or
@@ -1283,11 +1588,15 @@ object PrintCoordinator {
         plan: WirePlan,
         block: (OutputStream) -> T
     ): T {
-        if (plan == WirePlan.USB_ESCPR || printer.isUsb) {
+        if (plan == WirePlan.BT_ESCPOS || printer.isBluetooth) {
+            return BluetoothEscposTransport.withOutputStream(context, printer, block)
+        }
+        if (plan == WirePlan.USB_ESCPR || plan == WirePlan.USB_PCL || plan == WirePlan.USB_PS || printer.isUsb) {
             return UsbPrinterTransport.withOutputStream(context, printer, block)
         }
+        val targetPort = printer.port.takeIf { it in 1..65535 } ?: EscprEncoder.RAW_PORT
         return Socket().use { socket ->
-            socket.connect(InetSocketAddress(printer.host, EscprEncoder.RAW_PORT), 5000)
+            socket.connect(InetSocketAddress(printer.host, targetPort), 5000)
             socket.soTimeout = 30000
             BufferedOutputStream(socket.getOutputStream(), 16384).use { out ->
                 val result = block(out)

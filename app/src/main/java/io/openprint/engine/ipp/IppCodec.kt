@@ -1,5 +1,6 @@
 package io.openprint.engine.ipp
 
+import io.openprint.engine.model.DuplexMode
 import io.openprint.engine.model.InkSupply
 import io.openprint.engine.model.MediaType
 import io.openprint.engine.model.PaperSource
@@ -26,7 +27,25 @@ object IppCodec {
     const val OP_SEND_DOCUMENT = 0x0006
     const val OP_CANCEL_JOB = 0x0008
     const val OP_GET_JOB_ATTRIBUTES = 0x0009
+    const val OP_GET_JOBS = 0x000A
     const val OP_GET_PRINTER_ATTRIBUTES = 0x000B
+
+    val GET_JOBS_ATTRIBUTES = listOf(
+        "job-id",
+        "job-name",
+        "job-state",
+        "job-impressions",
+        "job-impressions-completed"
+    )
+
+    data class IppQueuedJob(
+        val jobId: Int,
+        val jobName: String,
+        val jobState: Int,
+        val stateLabel: String,
+        val impressionsCompleted: Int?,
+        val impressionsTotal: Int?
+    )
 
     val JOB_STATUS_ATTRIBUTES = listOf(
         "job-state",
@@ -305,7 +324,7 @@ object IppCodec {
             val canMediaSource = includeMedia && !useMediaCol &&
                 options.paperSource != PaperSource.AUTO && attrAllowed("media-source")
             val canColor = includeColorAndSides && attrAllowed("print-color-mode")
-            val canSides = includeColorAndSides && attrAllowed("sides")
+            val canSides = includeColorAndSides && (attrAllowed("sides") || options.duplexMode != DuplexMode.SIMPLEX)
             val canQuality = includeColorAndSides && attrAllowed("print-quality")
 
             if (canCopies || useMediaCol || canMedia || canMediaType || canMediaSource || canColor || canSides || canQuality) {
@@ -357,6 +376,36 @@ object IppCodec {
         versionMajor: Int = VERSION_MAJOR,
         versionMinor: Int = VERSION_MINOR
     ): ByteArray = buildJobOpRequest(OP_GET_JOB_ATTRIBUTES, requestId, printerUri, jobId, requestedAttributes, versionMajor, versionMinor)
+
+    fun buildGetJobsRequest(
+        requestId: Int,
+        printerUri: String,
+        whichJobs: String = "not-completed",
+        limit: Int = 20,
+        requestedAttributes: List<String> = GET_JOBS_ATTRIBUTES,
+        versionMajor: Int = VERSION_MAJOR,
+        versionMinor: Int = VERSION_MINOR
+    ): ByteArray {
+        val baos = ByteArrayOutputStream()
+        DataOutputStream(baos).use { out ->
+            writeHeader(out, OP_GET_JOBS, requestId, versionMajor, versionMinor)
+            out.writeByte(TAG_OPERATION_ATTRIBUTES)
+            writeStringAttr(out, VAL_CHARSET, "attributes-charset", "utf-8")
+            writeStringAttr(out, VAL_NATURAL_LANG, "attributes-natural-language", "en-us")
+            writeStringAttr(out, VAL_URI, "printer-uri", printerUri)
+            writeStringAttr(out, VAL_NAME_NO_LANG, "requesting-user-name", "OpenPrint")
+            writeIntAttr(out, VAL_INTEGER, "limit", limit.coerceIn(1, 50))
+            writeStringAttr(out, VAL_KEYWORD, "which-jobs", whichJobs)
+            if (requestedAttributes.isNotEmpty()) {
+                writeStringAttr(out, VAL_KEYWORD, "requested-attributes", requestedAttributes.first())
+                for (i in 1 until requestedAttributes.size) {
+                    writeStringAttr(out, VAL_KEYWORD, "", requestedAttributes[i])
+                }
+            }
+            out.writeByte(TAG_END_OF_ATTRIBUTES)
+        }
+        return baos.toByteArray()
+    }
 
     private fun buildJobOpRequest(
         operationId: Int,
@@ -532,24 +581,45 @@ object IppCodec {
 
     fun parseJobStatus(fallbackJobId: Int, response: IppResponse): IppJobStatus {
         val stateCode = response.firstInt("job-state") ?: 5
-        val stateLabel = when (stateCode) {
-            3 -> "queued"
-            4 -> "held"
-            5 -> "printing"
-            6 -> "paused"
-            7 -> "cancelled"
-            8 -> "aborted"
-            9 -> "completed"
-            else -> "processing"
-        }
         return IppJobStatus(
             jobId = response.firstInt("job-id") ?: fallbackJobId,
             jobState = stateCode,
-            stateLabel = stateLabel,
+            stateLabel = jobStateLabel(stateCode),
             reasons = response.stringList("job-state-reasons").filter { it != "none" },
             impressionsCompleted = response.firstInt("job-impressions-completed"),
             impressionsTotal = response.firstInt("job-impressions")
         )
+    }
+
+    fun parseJobList(response: IppResponse): List<IppQueuedJob> {
+        val ids = response.intList("job-id")
+        if (ids.isEmpty()) return emptyList()
+        val names = response.stringList("job-name")
+        val states = response.intList("job-state")
+        val completed = response.intList("job-impressions-completed")
+        val totals = response.intList("job-impressions")
+        return ids.mapIndexed { idx, id ->
+            val st = states.getOrNull(idx) ?: 3
+            IppQueuedJob(
+                jobId = id,
+                jobName = names.getOrNull(idx)?.takeIf { it.isNotBlank() } ?: "Job #$id",
+                jobState = st,
+                stateLabel = jobStateLabel(st),
+                impressionsCompleted = completed.getOrNull(idx),
+                impressionsTotal = totals.getOrNull(idx)
+            )
+        }
+    }
+
+    private fun jobStateLabel(stateCode: Int): String = when (stateCode) {
+        3 -> "queued"
+        4 -> "held"
+        5 -> "printing"
+        6 -> "paused"
+        7 -> "cancelled"
+        8 -> "aborted"
+        9 -> "completed"
+        else -> "processing"
     }
 
     private fun decodeValue(tag: Int, raw: ByteArray, charset: Charset = StandardCharsets.UTF_8): IppValue = when (tag) {

@@ -172,8 +172,49 @@ object IppClient {
                     streamWriter = streamWriter
                 )
             } catch (httpErr: IppHttpException) {
-                if (httpErr.httpStatus !in setOf(400, 500)) throw httpErr
-                primaryHttpError = httpErr
+                if (httpErr.httpStatus == 503) {
+                    Thread.sleep(700L)
+                    result = submitPrintOnce(
+                        printer = printer,
+                        documentFormat = documentFormat,
+                        options = effectiveOptions,
+                        payloadLength = payloadLength,
+                        versionMajor = useMajor,
+                        versionMinor = useMinor,
+                        includeMedia = true,
+                        includeColorAndSides = true,
+                        includeCopies = true,
+                        maxCopies = maxCopies,
+                        mediaNameOverride = mediaName,
+                        supportedJobAttrs = supportedAttrs,
+                        includeFidelity = true,
+                        streamWriter = streamWriter
+                    )
+                } else {
+                    if (httpErr.httpStatus !in setOf(400, 500)) throw httpErr
+                    primaryHttpError = httpErr
+                }
+            }
+
+            // Retry once on transient server-error-busy (0x0501) after brief backoff
+            if (result != null && !result.success && result.statusCode == 0x0501) {
+                Thread.sleep(700L)
+                result = submitPrintOnce(
+                    printer = printer,
+                    documentFormat = documentFormat,
+                    options = effectiveOptions,
+                    payloadLength = payloadLength,
+                    versionMajor = useMajor,
+                    versionMinor = useMinor,
+                    includeMedia = true,
+                    includeColorAndSides = true,
+                    includeCopies = true,
+                    maxCopies = maxCopies,
+                    mediaNameOverride = mediaName,
+                    supportedJobAttrs = supportedAttrs,
+                    includeFidelity = true,
+                    streamWriter = streamWriter
+                )
             }
 
             // Retry IPP/1.1 on 0x0503; retry without optional attrs on 0x040B.
@@ -216,7 +257,8 @@ object IppClient {
                         versionMajor = useMajor,
                         versionMinor = useMinor,
                         includeMedia = false,
-                        includeColorAndSides = false,
+                        includeColorAndSides = effectiveOptions.duplexMode != DuplexMode.SIMPLEX &&
+                            printer.capabilities?.supportsSides(effectiveOptions.duplexMode.ippValue) != false,
                         includeCopies = effectiveOptions.copies > 1,
                         maxCopies = maxCopies,
                         mediaNameOverride = null,
@@ -516,6 +558,44 @@ object IppClient {
                 resp?.isSuccess == true
             }
         }
+
+    suspend fun getPrinterJobs(
+        printer: DiscoveredPrinter,
+        whichJobs: String = "not-completed"
+    ): Result<List<IppCodec.IppQueuedJob>> = withContext(Dispatchers.IO) {
+        runCatchingCancellable {
+            val prefers2 = printer.capabilities?.prefersIpp2 ?: true
+            val verMajor = if (prefers2) 2 else 1
+            val verMinor = if (prefers2) 0 else 1
+            var resp = fetchJobsOnce(printer, whichJobs, verMajor, verMinor)
+            if (prefers2 && resp.statusCode in setOf(0x0503, 0x0400)) {
+                resp = fetchJobsOnce(printer, whichJobs, 1, 1)
+            }
+            if (!resp.isSuccess) {
+                throw IppStatusException(resp.statusCode, "IPP status 0x${resp.statusCode.toString(16)}")
+            }
+            IppCodec.parseJobList(resp)
+        }
+    }
+
+    private fun fetchJobsOnce(
+        printer: DiscoveredPrinter,
+        whichJobs: String,
+        versionMajor: Int,
+        versionMinor: Int
+    ): IppCodec.IppResponse {
+        val reqId = nextRequestId.getAndIncrement()
+        val req = IppCodec.buildGetJobsRequest(
+            requestId = reqId,
+            printerUri = printer.ippPrinterUri(),
+            whichJobs = whichJobs,
+            versionMajor = versionMajor,
+            versionMinor = versionMinor
+        )
+        val respBytes = postIpp(printer, req.size.toLong(), readTimeoutMs = 10_000) { it.write(req) }
+        return IppCodec.parseResponse(respBytes)
+            ?: error("Invalid Get-Jobs response")
+    }
 
     private fun cancelJobOnce(
         printer: DiscoveredPrinter,

@@ -66,13 +66,19 @@ object UsbPrinterTransport {
                 bound.device.vendorId and 0xFFFF,
                 bound.device.productId and 0xFFFF
             )
+            // Epson (0x04B8) speaks ESC/P-R; most legacy USB printers (HP, Brother, Canon, etc.) speak PCL5.
+            val defaultTransport = if ((bound.device.vendorId and 0xFFFF) == 0x04B8) {
+                PrinterTransport.USB_ESCPR
+            } else {
+                PrinterTransport.USB_PCL
+            }
             DiscoveredPrinter(
                 id = usbPrinterId(bound.device.vendorId, bound.device.productId, bound.device.deviceName),
                 name = displayName,
                 host = "usb-otg",
                 port = 0,
                 resourcePath = "",
-                transport = PrinterTransport.USB_ESCPR,
+                transport = defaultTransport,
                 discoverySource = "USB OTG",
                 makeAndModel = "USB $vidPid",
                 usbDeviceName = bound.device.deviceName
