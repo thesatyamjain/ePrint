@@ -17,6 +17,7 @@ keystore.properties
 # Temporary & Scratch Files
 *.log
 step_slice*.txt
+.hallmark/
 
 # IDE & Editor
 .idea/

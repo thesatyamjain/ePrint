@@ -2,7 +2,7 @@
 
 **Driverless LAN printing and scanning for Android — no cloud, no accounts, no vendor binaries.**
 
-`Version 1.0.0` · `1.38 MB APK` · `Android 8.0+ (API 26)` · `Apache-2.0`
+`Version 1.0.0` · `~1.6 MB APK` · `Android 8.0+ (API 26)` · `Apache-2.0`
 
 OpenPrint implements the standard IPP and eSCL (AirScan) protocols directly on-device. It discovers AirPrint and Mopria-compatible printers on your local network via mDNS, connects over Wi-Fi or USB OTG, and exports scanned documents to PDF — all without leaving your LAN.
 
@@ -14,8 +14,8 @@ OpenPrint implements the standard IPP and eSCL (AirScan) protocols directly on-d
 - **LAN discovery** via mDNS (`_ipp._tcp`, `_ipps._tcp`) — Bonjour / Avahi compatible
 - **Manual printer entry** by host and port
 - **IPP / IPPS** (RFC 8010 / 8011) over plain HTTP or LAN-scoped TLS
-- **Raster formats**: PWG Raster (5102.4), PDF, Apple URF, ESC/P-R (Epson)
-- **ESC/P-R via Raw TCP 9100 and USB OTG** (Epson printers; USB Printer Class `bInterfaceClass == 7`)
+- **Raster & legacy formats**: PWG Raster (5102.4), PDF, Apple URF, ESC/P-R (Epson), PCL5, PostScript, and ESC/POS (thermal)
+- **USB OTG & Bluetooth**: ESC/P-R via Raw TCP 9100 and USB OTG (`bInterfaceClass == 7`), plus Bluetooth SPP for ESC/POS thermal printers
 - **Duplex** (long-edge / short-edge) with live 3D flip-side preview
 - **Page range selection**, N-up layouts (2-up / 4-up), ID-card 2-in-1
 - **Brightness / Contrast / Saturation** adjustments; borderless and fit-to-page
@@ -53,7 +53,7 @@ Release APK: `app/build/outputs/apk/release/app-release.apk`
 .\gradlew.bat testDebugUnitTest
 ```
 
-Covered test suites: `IppCodecTest`, `EsclScannerTest`, `PageFormatSniffTest`, `ServiceAndUiHelpersTest`, `LoopbackMockPrinterTest`, `EscprEncoderTest`, `UserFacingErrorTest`, `SnmpCodecTest`, `PageLayoutTest`, `PwgRasterEncoderTest`.
+Covered test suites: `IppCodecTest`, `EsclScannerTest`, `PageFormatSniffTest`, `ServiceAndUiHelpersTest`, `LoopbackMockPrinterTest`, `EscprEncoderTest`, `LegacyAndThermalEncodersTest`, `UserFacingErrorTest`, `SnmpCodecTest`, `PageLayoutTest`, `PwgRasterEncoderTest`.
 
 ---
 
@@ -67,7 +67,7 @@ To use OpenPrint as a system print service (accessible from any app's Print dial
 
 **Android Settings → Connected devices → Connection preferences → Printing → enable OpenPrint LAN Service**
 
-The companion app (three tabs: Print, Scan & Camera, Tools & Wi-Fi) also works standalone without enabling the system service.
+The companion app (dynamic Print / Scan studio with floating Job Queue Manager & Tools modal) also works standalone without enabling the system service.
 
 ---
 
@@ -108,6 +108,7 @@ io.openprint.ui          io.openprint.service
 | `CAMERA` | Document capture |
 | `CHANGE_WIFI_MULTICAST_STATE` | mDNS multicast lock for discovery |
 | `CHANGE_WIFI_STATE` | Wi-Fi network suggestions (API 29+) |
+| `BLUETOOTH_SCAN` / `BLUETOOTH_CONNECT` | Bluetooth ESC/POS thermal printer discovery & printing (`neverForLocation`) |
 | USB host feature (optional) | ESC/P-R over USB OTG |
 
 No location permission. No background service after the print/scan job completes.
