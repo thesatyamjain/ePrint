@@ -11,13 +11,18 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
@@ -25,15 +30,18 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -53,6 +61,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -61,6 +70,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -71,6 +82,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -78,7 +91,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
@@ -91,20 +106,28 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -115,9 +138,14 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.IntentCompat
 import io.openprint.engine.PrintCoordinator
+import io.openprint.engine.discovery.MdnsDiscovery
 import io.openprint.engine.discovery.PrinterDiscoveryCoordinator
 import io.openprint.engine.discovery.PrinterStore
 import io.openprint.engine.ipp.IppClient
+import io.openprint.engine.scan.DocumentScanProcessor
+import io.openprint.engine.scan.EsclCapabilities
+import io.openprint.engine.scan.EsclScannerClient
+import io.openprint.engine.scan.EsclScannerEndpoint
 import io.openprint.engine.model.ColorMode
 import io.openprint.engine.model.DiscoveredPrinter
 import io.openprint.engine.model.DuplexMode
@@ -141,16 +169,28 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import io.openprint.ui.theme.OpenPrintTheme
 import io.openprint.ui.theme.PreviewGesturePhysics
+import io.openprint.ui.theme.StudioBadgeTone
+import io.openprint.ui.theme.StudioCard
 import io.openprint.ui.theme.StudioChoiceChip
+import io.openprint.ui.theme.StudioEmptyState
+import io.openprint.ui.theme.StudioIconButton
 import io.openprint.ui.theme.StudioIcons
+import io.openprint.ui.theme.StudioMotion
 import io.openprint.ui.theme.StudioPalette
+import io.openprint.ui.theme.StudioPrimaryButton
+import io.openprint.ui.theme.StudioSecondaryButton
+import io.openprint.ui.theme.StudioSectionLabel
 import io.openprint.ui.theme.StudioSegmentedControl
+import io.openprint.ui.theme.StudioSpacing
+import io.openprint.ui.theme.StudioStatusBadge
 import io.openprint.ui.theme.enableStudioEdgeToEdge
 import io.openprint.ui.theme.bouncyClickable
 import io.openprint.ui.theme.detectZoomPanGestures
 import io.openprint.ui.theme.dialogEntrance
+import io.openprint.ui.theme.isReducedMotion
 import io.openprint.ui.theme.isReducedMotionEnabled
 import io.openprint.ui.theme.pressDamp
+import io.openprint.ui.theme.studioTouchTarget
 import io.openprint.ui.theme.tabular
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -302,12 +342,6 @@ class MainActivity : ComponentActivity() {
         return fallbackNameFromSegment(uri.lastPathSegment)
     }
 
-    private enum class StudioTab(val label: String) {
-        PRINT("Print"),
-        SCANNER("Scanner"),
-        TOOLS_WIFI("Tools & Wi-Fi")
-    }
-
     @Composable
     private fun StudioWorkspace(
         activePick: PickRequest?,
@@ -317,7 +351,7 @@ class MainActivity : ComponentActivity() {
     ) {
         val scope = rememberCoroutineScope()
 
-        var activeTab by rememberSaveable { mutableStateOf(StudioTab.PRINT) }
+        var showToolsSheet by remember { mutableStateOf(false) }
         var scanSeed by remember { mutableIntStateOf(0) }
         var isScanning by remember { mutableStateOf(true) }
         var printers by remember { mutableStateOf<List<DiscoveredPrinter>>(emptyList()) }
@@ -379,9 +413,187 @@ class MainActivity : ComponentActivity() {
         }
         var jobState by remember { mutableStateOf<JobState>(JobState.Idle) }
         var activePrintJob by remember { mutableStateOf<Job?>(null) }
+        var printQueue by remember { mutableStateOf<List<QueuedPrintJob>>(emptyList()) }
+        var activeQueueJobId by remember { mutableStateOf<Long?>(null) }
+        var showQueueDialog by rememberSaveable { mutableStateOf(false) }
         var maintenanceRunning by remember { mutableStateOf<MaintenanceAction?>(null) }
         var maintenanceResult by remember { mutableStateOf<MaintenanceResult?>(null) }
         var confirmMaintenanceAction by remember { mutableStateOf<MaintenanceAction?>(null) }
+
+        val isPrinting = jobState is JobState.Preparing ||
+            jobState is JobState.Sending ||
+            jobState is JobState.PrinterProcessing
+        val queuedCount = remember(printQueue) {
+            printQueue.count { it.status == QueuedJobStatus.QUEUED }
+        }
+        val pendingQueueCount = remember(printQueue) {
+            countPendingQueueJobs(printQueue)
+        }
+        val activeQueueJob = remember(printQueue, activeQueueJobId) {
+            printQueue.firstOrNull { it.id == activeQueueJobId }
+        }
+
+        fun updateQueueJob(jobId: Long, transform: (QueuedPrintJob) -> QueuedPrintJob) {
+            printQueue = printQueue.map { if (it.id == jobId) transform(it) else it }
+        }
+
+        fun enqueueDocumentJob(
+            target: DiscoveredPrinter,
+            info: PageRenderer.DocumentInfo,
+            jobOptions: PrintJobOptions,
+            backBitmap: Bitmap?
+        ) {
+            val selectedCount = PageRenderer.parsePageRange(jobOptions.pageRangeSpec, info.pageCount).size
+            val outCount = PageRenderer.computeOutputPageCount(selectedCount, jobOptions.layoutMode)
+            val summary = buildString {
+                append("$outCount p")
+                if (jobOptions.copies > 1) append(" × ${jobOptions.copies}")
+                append(" · ${jobOptions.paperSize.name}")
+            }
+            val newJob = QueuedPrintJob(
+                id = nextQueueJobSeq.getAndIncrement(),
+                title = jobOptions.jobName.ifBlank { info.displayName },
+                printer = target,
+                docInfo = info,
+                bitmaps = emptyList(),
+                options = jobOptions,
+                secondaryIdBackBitmap = backBitmap,
+                status = QueuedJobStatus.QUEUED,
+                jobState = JobState.Idle,
+                pageSummary = summary
+            )
+            printQueue = printQueue + newJob
+        }
+
+        fun enqueueBitmapJob(target: DiscoveredPrinter, bitmaps: List<Bitmap>) {
+            if (bitmaps.isEmpty()) return
+            val clampedOptions = clampOptionsToCapabilities(options, target.capabilities).copy(
+                jobName = "OpenPrint Scan (${bitmaps.size}p)"
+            )
+            val newJob = QueuedPrintJob(
+                id = nextQueueJobSeq.getAndIncrement(),
+                title = clampedOptions.jobName,
+                printer = target,
+                docInfo = null,
+                bitmaps = bitmaps,
+                options = clampedOptions,
+                secondaryIdBackBitmap = null,
+                status = QueuedJobStatus.QUEUED,
+                jobState = JobState.Idle,
+                pageSummary = "${bitmaps.size} p · ${clampedOptions.paperSize.name}"
+            )
+            printQueue = printQueue + newJob
+        }
+
+        fun retryQueueJob(item: QueuedPrintJob) {
+            val retried = item.copy(
+                id = nextQueueJobSeq.getAndIncrement(),
+                status = QueuedJobStatus.QUEUED,
+                jobState = JobState.Idle
+            )
+            printQueue = printQueue + retried
+        }
+
+        fun cancelActiveJob() {
+            val processingJobId = (jobState as? JobState.PrinterProcessing)?.jobId
+            val target = activeQueueJob?.printer ?: printers.firstOrNull { it.id == selectedPrinterId }
+            val currentId = activeQueueJobId
+            activeQueueJobId = null
+            activePrintJob?.cancel()
+            activePrintJob = null
+            jobState = JobState.Cancelled
+            if (currentId != null) {
+                updateQueueJob(currentId) {
+                    it.copy(status = QueuedJobStatus.CANCELLED, jobState = JobState.Cancelled)
+                }
+            }
+            if (processingJobId != null && target != null) {
+                scope.launch(Dispatchers.IO) {
+                    runCatching { IppClient.cancelJob(target, processingJobId) }
+                }
+            }
+        }
+
+        // Sequential print queue runner: starts the next QUEUED job whenever nothing is active
+        LaunchedEffect(printQueue, activeQueueJobId) {
+            if (activeQueueJobId != null) return@LaunchedEffect
+            val next = printQueue.firstOrNull { it.status == QueuedJobStatus.QUEUED } ?: return@LaunchedEffect
+            activeQueueJobId = next.id
+            val initialState = JobState.Preparing("Preparing ${next.title}...")
+            jobState = initialState
+            updateQueueJob(next.id) {
+                it.copy(status = QueuedJobStatus.PRINTING, jobState = initialState)
+            }
+            activePrintJob = scope.launch {
+                var terminalState: JobState? = null
+                val onStateCallback: (JobState) -> Unit = { state ->
+                    runOnUiThread {
+                        if (activeQueueJobId == next.id) {
+                            if (state is JobState.Completed || state is JobState.Failed || state == JobState.Cancelled) {
+                                terminalState = state
+                            }
+                            jobState = state
+                            val nextStatus = when (state) {
+                                is JobState.Completed -> QueuedJobStatus.COMPLETED
+                                is JobState.Failed -> QueuedJobStatus.FAILED
+                                JobState.Cancelled -> QueuedJobStatus.CANCELLED
+                                else -> QueuedJobStatus.PRINTING
+                            }
+                            updateQueueJob(next.id) {
+                                it.copy(status = nextStatus, jobState = state)
+                            }
+                        }
+                    }
+                }
+                try {
+                    if (next.docInfo != null) {
+                        PrintCoordinator.printDocumentInfo(
+                            context = this@MainActivity,
+                            printer = next.printer,
+                            docInfo = next.docInfo,
+                            options = next.options,
+                            secondaryIdBackBitmap = next.secondaryIdBackBitmap,
+                            onState = onStateCallback
+                        )
+                    } else {
+                        PrintCoordinator.printBitmaps(
+                            context = this@MainActivity,
+                            printer = next.printer,
+                            bitmaps = next.bitmaps,
+                            options = next.options,
+                            onState = onStateCallback
+                        )
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (err: Throwable) {
+                    val failed = UserFacingErrorFormatter.toFailedJobState(err, "Print failed")
+                    terminalState = failed
+                    withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main.immediate) {
+                        if (activeQueueJobId == next.id) {
+                            jobState = failed
+                            updateQueueJob(next.id) {
+                                it.copy(status = QueuedJobStatus.FAILED, jobState = failed)
+                            }
+                        }
+                    }
+                } finally {
+                    withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main.immediate) {
+                        if (activeQueueJobId == next.id) {
+                            val existing = printQueue.firstOrNull { it.id == next.id }
+                            if (terminalState == null && existing != null && existing.status == QueuedJobStatus.PRINTING) {
+                                jobState = JobState.Cancelled
+                                updateQueueJob(next.id) {
+                                    it.copy(status = QueuedJobStatus.CANCELLED, jobState = JobState.Cancelled)
+                                }
+                            }
+                            activeQueueJobId = null
+                        }
+                        activePrintJob = null
+                    }
+                }
+            }
+        }
 
         // Persist print setup defaults whenever user modifies print options
         LaunchedEffect(
@@ -438,7 +650,7 @@ class MainActivity : ComponentActivity() {
             if (isNewPick) {
                 previewPageIndex = 0
                 secondaryIdBackBitmap = null
-                jobState = JobState.Idle
+                if (!isPrinting) jobState = JobState.Idle
                 lastLoadedPickSeq = pick.seq
             }
             try {
@@ -448,7 +660,12 @@ class MainActivity : ComponentActivity() {
                 }
                 inspected.onSuccess { info ->
                     val oldStaged = docInfo?.stagedFile
-                    if (oldStaged != null && oldStaged != info.stagedFile) {
+                    if (oldStaged != null && oldStaged != info.stagedFile &&
+                        printQueue.none {
+                            (it.status == QueuedJobStatus.QUEUED || it.status == QueuedJobStatus.PRINTING) &&
+                                it.docInfo?.stagedFile == oldStaged
+                        }
+                    ) {
                         PageRenderer.cleanupStagedFile(oldStaged)
                     }
                     docInfo = info
@@ -492,7 +709,7 @@ class MainActivity : ComponentActivity() {
             previewPageIndex = clampPageIndex(previewPageIndex, outputPageCount)
         }
 
-        // Async page preview rendering from staged seekable file
+        // Async page preview rendering from staged seekable file (BCS applied live via ColorMatrix)
         LaunchedEffect(
             docInfo,
             previewPageIndex,
@@ -503,9 +720,6 @@ class MainActivity : ComponentActivity() {
             options.orientation,
             options.layoutMode,
             options.rotationDegrees,
-            options.brightness,
-            options.contrast,
-            options.saturation,
             secondaryIdBackBitmap,
             activePick?.seq
         ) {
@@ -517,13 +731,14 @@ class MainActivity : ComponentActivity() {
             }
             val safeOutputIdx = clampPageIndex(previewPageIndex, outputPageCount)
             previewLoading = true
+            val neutralOptions = options.copy(brightness = 0, contrast = 0, saturation = 0)
             val rendered = withContext(Dispatchers.IO) {
                 runCatching {
                     PageRenderer.renderComposedPageBitmap(
                         info = info,
                         selectedPageIndices = selectedPageIndices,
                         outputPageIndex = safeOutputIdx,
-                        options = options,
+                        options = neutralOptions,
                         maxEdgePx = 2500,
                         secondaryIdBackBitmap = secondaryIdBackBitmap
                     )
@@ -572,9 +787,6 @@ class MainActivity : ComponentActivity() {
             val clamped = clampOptionsToCapabilities(options, selectedPrinter?.capabilities)
             if (clamped != options) options = clamped
         }
-        val isPrinting = jobState is JobState.Preparing ||
-            jobState is JobState.Sending ||
-            jobState is JobState.PrinterProcessing
 
         fun startMaintenanceAction(target: DiscoveredPrinter, action: MaintenanceAction) {
             maintenanceRunning = action
@@ -595,55 +807,49 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        val c = StudioPalette.current
         Scaffold(
-            containerColor = StudioPalette.PaperCanvas,
+            containerColor = c.paperCanvas,
+            topBar = {
+                StudioTopBar(
+                    pendingQueueCount = pendingQueueCount,
+                    totalQueueCount = printQueue.size,
+                    onOpenQueue = { showQueueDialog = true },
+                    onOpenTools = { showToolsSheet = true },
+                    onOpenSettings = {
+                        startActivity(Intent(this@MainActivity, PrintSettingsActivity::class.java))
+                    }
+                )
+            },
             bottomBar = {
-                if (activeTab == StudioTab.PRINT || jobState != JobState.Idle) {
+                if (jobState != JobState.Idle) {
                     PressActionBar(
                         printer = selectedPrinter,
                         docInfo = docInfo,
                         jobState = jobState,
                         isPrinting = isPrinting,
-                        showPrimaryPrintButton = activeTab == StudioTab.PRINT,
+                        queuedCount = queuedCount,
+                        hasQueueHistory = printQueue.isNotEmpty(),
+                        activeJobTitle = activeQueueJob?.title,
+                        showPrimaryPrintButton = false,
+                        applyNavPadding = true,
                         onPrint = {
                             val target = selectedPrinter ?: return@PressActionBar
                             val info = docInfo ?: return@PressActionBar
                             val clampedOptions = clampOptionsToCapabilities(options, target.capabilities)
                             options = clampedOptions
-                            activePrintJob?.cancel()
-                            val launchedJob = scope.launch(start = CoroutineStart.LAZY) {
-                                val currentJob = coroutineContext[Job]
-                                PrintCoordinator.printDocumentInfo(
-                                    context = this@MainActivity,
-                                    printer = target,
-                                    docInfo = info,
-                                    options = clampedOptions,
-                                    secondaryIdBackBitmap = secondaryIdBackBitmap,
-                                    onState = { state ->
-                                        runOnUiThread {
-                                            if (activePrintJob === currentJob &&
-                                                (currentJob?.isActive == true || state == JobState.Cancelled)
-                                            ) {
-                                                jobState = state
-                                            }
-                                        }
-                                    }
-                                )
-                            }
-                            activePrintJob = launchedJob
-                            launchedJob.start()
+                            enqueueDocumentJob(target, info, clampedOptions, secondaryIdBackBitmap)
                         },
-                        onCancel = {
-                            val processingJobId = (jobState as? JobState.PrinterProcessing)?.jobId
-                            val target = selectedPrinter
-                            activePrintJob?.cancel()
-                            jobState = JobState.Cancelled
-                            if (processingJobId != null && target != null) {
-                                scope.launch(Dispatchers.IO) {
-                                    runCatching { IppClient.cancelJob(target, processingJobId) }
-                                }
+                        onCancel = { cancelActiveJob() },
+                        onRetry = {
+                            val jobToRetry = activeQueueJob ?: printQueue.lastOrNull {
+                                it.status == QueuedJobStatus.FAILED || it.status == QueuedJobStatus.CANCELLED
+                            }
+                            if (jobToRetry != null) {
+                                retryQueueJob(jobToRetry)
                             }
                         },
+                        onOpenQueue = { showQueueDialog = true },
                         onDismissStatus = {
                             jobState = JobState.Idle
                         }
@@ -655,27 +861,10 @@ class MainActivity : ComponentActivity() {
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                    .then(if (jobState == JobState.Idle) Modifier.navigationBarsPadding() else Modifier)
+                    .padding(horizontal = StudioSpacing.lg, vertical = StudioSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(StudioSpacing.md)
             ) {
-                StudioMasthead(
-                    printerCount = printers.size,
-                    isScanning = isScanning,
-                    onRefresh = { scanSeed++ },
-                    onAddManual = {
-                        startActivity(Intent(this@MainActivity, AddPrintersActivity::class.java))
-                    },
-                    onOpenSettings = {
-                        startActivity(Intent(this@MainActivity, PrintSettingsActivity::class.java))
-                    }
-                )
-
-                StudioTabBar(
-                    activeTab = activeTab,
-                    scanBadgeCount = scanPages.size,
-                    onSelect = { activeTab = it }
-                )
 
                 val pendingAction = confirmMaintenanceAction
                 if (pendingAction != null && selectedPrinter != null) {
@@ -683,9 +872,9 @@ class MainActivity : ComponentActivity() {
                     val isPowerClean = pendingAction == MaintenanceAction.POWER_CLEAN
                     AlertDialog(
                         onDismissRequest = { confirmMaintenanceAction = null },
-                        containerColor = StudioPalette.SheetSurface,
-                        titleContentColor = StudioPalette.InkPrimary,
-                        textContentColor = StudioPalette.InkMuted,
+                        containerColor = c.sheetSurface,
+                        titleContentColor = c.inkPrimary,
+                        textContentColor = c.inkMuted,
                         title = {
                             Text(
                                 if (isPowerClean) "Run Power Ink Flush?" else "Run Printhead Cleaning?"
@@ -709,8 +898,8 @@ class MainActivity : ComponentActivity() {
                                     startMaintenanceAction(target, pendingAction)
                                 },
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = StudioPalette.AccentPress,
-                                    contentColor = Color.White
+                                    containerColor = c.accentPress,
+                                    contentColor = if (c.isDark) c.paperCanvas else c.sheetSurface
                                 )
                             ) {
                                 Text(if (isPowerClean) "Run Flush" else "Clean Head")
@@ -718,31 +907,27 @@ class MainActivity : ComponentActivity() {
                         },
                         dismissButton = {
                             TextButton(onClick = { confirmMaintenanceAction = null }) {
-                                Text("Cancel", color = StudioPalette.InkPrimary)
+                                Text("Cancel", color = c.inkPrimary)
                             }
                         }
                     )
                 }
 
-                when (activeTab) {
-                    StudioTab.PRINT -> {
-                        PrinterWorkbenchCard(
-                            printers = printers,
-                            selected = selectedPrinter,
-                            isScanning = isScanning,
-                            expanded = showPrinterSheet,
-                            onToggleExpand = { showPrinterSheet = !showPrinterSheet },
-                            onSelectPrinter = { printer ->
-                                selectedPrinterId = printer.id
-                                selectedPrinterHost = printer.host
-                                showPrinterSheet = false
-                            },
-                            onAddManual = {
-                                startActivity(Intent(this@MainActivity, AddPrintersActivity::class.java))
-                            }
-                        )
+                var showFullOptions by rememberSaveable { mutableStateOf(false) }
+                var isSheetCollapsed by rememberSaveable { mutableStateOf(false) }
+                var showStageFullscreen by remember { mutableStateOf(false) }
 
-                        DocumentWorkbenchCard(
+                LaunchedEffect(docInfo == null) {
+                    if (docInfo == null) {
+                        isSheetCollapsed = false
+                    }
+                }
+
+                PrintStageAndSheet(
+                            printers = printers,
+                            selectedPrinter = selectedPrinter,
+                            isScanning = isScanning,
+                            printerListExpanded = showPrinterSheet,
                             docInfo = docInfo,
                             docLoading = docLoading,
                             docError = docError,
@@ -750,12 +935,93 @@ class MainActivity : ComponentActivity() {
                             previewLoading = previewLoading,
                             pageIndex = previewPageIndex,
                             outputPageCount = outputPageCount,
-                            options = options,
+                            selectedPageCount = selectedPageIndices.size,
+                            selectedPageIndices = selectedPageIndices,
                             secondaryIdBackBitmap = secondaryIdBackBitmap,
+                            options = options,
+                            showFullOptions = showFullOptions,
+                            isSheetCollapsed = isSheetCollapsed,
+                            isPrinting = isPrinting,
+                            scanPages = scanPages,
+                            modifier = Modifier.weight(1f),
+                            onOptionsChange = { options = it },
+                            onPrint = {
+                                val target = selectedPrinter ?: return@PrintStageAndSheet
+                                val info = docInfo ?: return@PrintStageAndSheet
+                                val clampedOptions = clampOptionsToCapabilities(options, target.capabilities)
+                                options = clampedOptions
+                                enqueueDocumentJob(target, info, clampedOptions, secondaryIdBackBitmap)
+                            },
+                            onTogglePrinterList = { showPrinterSheet = !showPrinterSheet },
+                            onSelectPrinter = { printer ->
+                                selectedPrinterId = printer.id
+                                selectedPrinterHost = printer.host
+                                showPrinterSheet = false
+                            },
+                            onAddManualPrinter = {
+                                startActivity(Intent(this@MainActivity, AddPrintersActivity::class.java))
+                            },
+                            onRefreshPrinters = { scanSeed++ },
+                            onScanPagesChange = { scanPages = it },
+                            onPrintScanBitmaps = { bitmaps ->
+                                val target = selectedPrinter ?: return@PrintStageAndSheet
+                                enqueueBitmapJob(target, bitmaps)
+                            },
+                            onToggleDuplex = { enabled ->
+                                options = options.copy(
+                                    duplexMode = if (enabled) DuplexMode.LONG_EDGE else DuplexMode.SIMPLEX
+                                )
+                            },
                             onPickAnyFile = { pickAnyFileLauncher.launch("*/*") },
                             onPickPhoto = { pickPhotoLauncher.launch("image/*") },
-                            onPickIdBackPhoto = { pickIdBackPhotoLauncher.launch("image/*") },
-                            onClearIdBackPhoto = { secondaryIdBackBitmap = null },
+                            onOpenWebDialog = { showWebDialog = true },
+                            onToggleFullOptions = {
+                                showFullOptions = !showFullOptions
+                                if (showFullOptions) isSheetCollapsed = false
+                            },
+                            onToggleSheetCollapsed = {
+                                if (docInfo != null) {
+                                    isSheetCollapsed = !isSheetCollapsed
+                                    if (isSheetCollapsed) showFullOptions = false
+                                }
+                            },
+                            onExpandSheet = {
+                                if (isSheetCollapsed) {
+                                    isSheetCollapsed = false
+                                } else if (docInfo != null && !showFullOptions) {
+                                    showFullOptions = true
+                                }
+                            },
+                            onCollapseSheet = {
+                                if (showFullOptions) {
+                                    showFullOptions = false
+                                } else if (docInfo != null && !isSheetCollapsed) {
+                                    isSheetCollapsed = true
+                                }
+                            },
+                            onOpenPreview = { if (docInfo != null) showStageFullscreen = true },
+                            onRotate = {
+                                val nextRot = (options.rotationDegrees + 90) % 360
+                                options = options.copy(rotationDegrees = nextRot)
+                            },
+                            onClearDocument = {
+                                val oldStaged = docInfo?.stagedFile
+                                if (oldStaged != null && printQueue.none {
+                                        (it.status == QueuedJobStatus.QUEUED || it.status == QueuedJobStatus.PRINTING) &&
+                                            it.docInfo?.stagedFile == oldStaged
+                                    }
+                                ) {
+                                    PageRenderer.cleanupStagedFile(oldStaged)
+                                }
+                                docInfo = null
+                                previewBitmap = null
+                                previewLoading = false
+                                docError = null
+                                previewPageIndex = 0
+                                secondaryIdBackBitmap = null
+                                lastLoadedPickSeq = null
+                                onResetPick()
+                            },
                             onPrevPage = {
                                 if (previewPageIndex > 0) {
                                     previewPageIndex = clampPageIndex(previewPageIndex - 1, outputPageCount)
@@ -776,25 +1042,40 @@ class MainActivity : ComponentActivity() {
                                     }
                                     previewPageIndex = clampPageIndex(target, outputPageCount)
                                 }
-                            },
-                            onRotate = {
-                                val nextRot = (options.rotationDegrees + 90) % 360
-                                options = options.copy(rotationDegrees = nextRot)
-                            },
-                            onClearDocument = {
-                                val oldStaged = docInfo?.stagedFile
-                                if (oldStaged != null) PageRenderer.cleanupStagedFile(oldStaged)
-                                docInfo = null
-                                previewBitmap = null
-                                previewLoading = false
-                                docError = null
-                                previewPageIndex = 0
-                                secondaryIdBackBitmap = null
-                                lastLoadedPickSeq = null
-                                onResetPick()
-                            },
-                            onOpenWebDialog = { showWebDialog = true }
+                            }
                         )
+
+                        if (showStageFullscreen && docInfo != null) {
+                            FullscreenPreviewDialog(
+                                docInfo = docInfo!!,
+                                previewBitmap = previewBitmap,
+                                pageIndex = previewPageIndex,
+                                outputPageCount = outputPageCount,
+                                options = options,
+                                onPrevPage = {
+                                    if (previewPageIndex > 0) {
+                                        previewPageIndex = clampPageIndex(previewPageIndex - 1, outputPageCount)
+                                    }
+                                },
+                                onNextPage = {
+                                    if (previewPageIndex < outputPageCount - 1) {
+                                        previewPageIndex = clampPageIndex(previewPageIndex + 1, outputPageCount)
+                                    }
+                                },
+                                onFlipSide = {
+                                    if (canFlipDuplexSheet(previewPageIndex, outputPageCount, options.duplexMode != DuplexMode.SIMPLEX)) {
+                                        val maxIdx = (outputPageCount - 1).coerceAtLeast(0)
+                                        val target = if (previewPageIndex % 2 == 0) {
+                                            (previewPageIndex + 1).coerceAtMost(maxIdx)
+                                        } else {
+                                            (previewPageIndex - 1).coerceAtLeast(0)
+                                        }
+                                        previewPageIndex = clampPageIndex(target, outputPageCount)
+                                    }
+                                },
+                                onDismiss = { showStageFullscreen = false }
+                            )
+                        }
 
                         if (showWebDialog) {
                             WebPagePrintDialog(
@@ -808,216 +1089,2214 @@ class MainActivity : ComponentActivity() {
                                 onConvertUrl = { url -> convertWebUrl(url) }
                             )
                         }
-
-                        PrintOptionsCard(
-                            options = options,
-                            docInfo = docInfo,
-                            selectedPageCount = selectedPageIndices.size,
-                            currentPageIndex = previewPageIndex,
-                            printer = selectedPrinter,
-                            onChange = { options = it }
-                        )
-                    }
-
-                    StudioTab.SCANNER -> {
-                        ScanAndCaptureSheet(
-                            selectedPrinter = selectedPrinter,
-                            scanPages = scanPages,
-                            isPrinting = isPrinting,
-                            onScanPagesChange = { scanPages = it },
-                            onPrintBitmaps = { bitmaps ->
-                                val target = selectedPrinter ?: return@ScanAndCaptureSheet
-                                val clampedOptions = clampOptionsToCapabilities(options, target.capabilities).copy(
-                                    jobName = "OpenPrint Scan (${bitmaps.size}p)"
-                                )
-                                activePrintJob?.cancel()
-                                val launchedJob = scope.launch(start = CoroutineStart.LAZY) {
-                                    val currentJob = coroutineContext[Job]
-                                    PrintCoordinator.printBitmaps(
-                                        context = this@MainActivity,
-                                        printer = target,
-                                        bitmaps = bitmaps,
-                                        options = clampedOptions,
-                                        onState = { state ->
-                                            runOnUiThread {
-                                                if (activePrintJob === currentJob &&
-                                                    (currentJob?.isActive == true || state == JobState.Cancelled)
-                                                ) {
-                                                    jobState = state
-                                                }
-                                            }
-                                        }
-                                    )
-                                }
-                                activePrintJob = launchedJob
-                                launchedJob.start()
-                            }
-                        )
-                    }
-
-                    StudioTab.TOOLS_WIFI -> {
-                        PrinterToolsSheet(
-                            printers = printers,
-                            selectedPrinter = selectedPrinter,
-                            maintenanceRunning = maintenanceRunning,
-                            maintenanceResult = maintenanceResult,
-                            onSelectPrinter = { printer ->
-                                selectedPrinterId = printer.id
-                                selectedPrinterHost = printer.host
-                                maintenanceResult = null
-                            },
-                            onAddManual = {
-                                startActivity(Intent(this@MainActivity, AddPrintersActivity::class.java))
-                            },
-                            onRunMaintenance = ::handleMaintenanceRequest,
-                            onDismissMaintenance = { maintenanceResult = null }
-                        )
-                    }
-                }
-
-                Spacer(Modifier.navigationBarsPadding())
-                Spacer(Modifier.height(32.dp))
             }
-        }
-    }
-
-    @Composable
-    private fun StudioTabBar(
-        activeTab: StudioTab,
-        scanBadgeCount: Int,
-        onSelect: (StudioTab) -> Unit
-    ) {
-        val tabs = StudioTab.entries
-        val selectedIndex = tabs.indexOf(activeTab).coerceAtLeast(0)
-
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(StudioPalette.MatteWell, RoundedCornerShape(StudioPalette.ControlRadius))
-                .border(1.dp, StudioPalette.Hairline, RoundedCornerShape(StudioPalette.ControlRadius))
-                .padding(3.dp)
-        ) {
-            val totalWidth = maxWidth
-            val count = tabs.size
-            val tabWidth = totalWidth / count
-
-            val animatedIndex by animateFloatAsState(
-                targetValue = selectedIndex.toFloat(),
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioLowBouncy,
-                    stiffness = Spring.StiffnessMediumLow
-                ),
-                label = "tab-pill-slide"
-            )
-
-            // Gliding active pill
-            Surface(
-                shape = RoundedCornerShape(StudioPalette.BadgeRadius),
-                color = StudioPalette.SheetSurface,
-                border = BorderStroke(1.dp, StudioPalette.Hairline),
-                shadowElevation = 2.dp,
-                modifier = Modifier
-                    .offset(x = tabWidth * animatedIndex)
-                    .width(tabWidth)
-                    .height(36.dp)
-            ) {}
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(36.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                tabs.forEachIndexed { index, tab ->
-                    val isSelected = index == selectedIndex
-                    val label = if (tab == StudioTab.SCANNER && scanBadgeCount > 0) {
-                        "${tab.label} ($scanBadgeCount)"
-                    } else {
-                        tab.label
-                    }
-                    val tabColor = if (isSelected) StudioPalette.AccentPressInk else StudioPalette.InkMuted
-                    Box(
-                        contentAlignment = Alignment.Center,
+            if (showToolsSheet) {
+                Dialog(
+                    onDismissRequest = { showToolsSheet = false },
+                    properties = DialogProperties(
+                        usePlatformDefaultWidth = false,
+                        decorFitsSystemWindows = false
+                    )
+                ) {
+                    Surface(
+                        color = c.paperCanvas,
                         modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
-                            .bouncyClickable(targetScale = 0.96f, role = Role.Tab) { onSelect(tab) }
+                            .fillMaxSize()
+                            .dialogEntrance(initialScale = 0.98f, durationMillis = 220)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                            modifier = Modifier.padding(horizontal = 4.dp)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .statusBarsPadding()
+                                .navigationBarsPadding()
                         ) {
-                            when (tab) {
-                                StudioTab.PRINT -> StudioIcons.Printer(tint = tabColor, size = 14.dp)
-                                StudioTab.SCANNER -> StudioIcons.Scanner(tint = tabColor, size = 14.dp)
-                                StudioTab.TOOLS_WIFI -> StudioIcons.Wifi(tint = tabColor, size = 14.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = StudioSpacing.lg, vertical = StudioSpacing.md),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Tools & Wi-Fi",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = c.inkPrimary
+                                )
+                                StudioIconButton(
+                                    onClick = { showToolsSheet = false },
+                                    contentDescription = "Close Tools & Wi-Fi"
+                                ) {
+                                    StudioIcons.Close(tint = c.inkPrimary, size = 18.dp)
+                                }
                             }
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = tabColor,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            HorizontalDivider(color = c.hairline)
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(horizontal = StudioSpacing.lg, vertical = StudioSpacing.md),
+                                verticalArrangement = Arrangement.spacedBy(StudioSpacing.md)
+                            ) {
+                                PrinterToolsSheet(
+                                    printers = printers,
+                                    selectedPrinter = selectedPrinter,
+                                    maintenanceRunning = maintenanceRunning,
+                                    maintenanceResult = maintenanceResult,
+                                    onSelectPrinter = { printer ->
+                                        selectedPrinterId = printer.id
+                                        selectedPrinterHost = printer.host
+                                        maintenanceResult = null
+                                    },
+                                    onAddManual = {
+                                        showToolsSheet = false
+                                        startActivity(Intent(this@MainActivity, AddPrintersActivity::class.java))
+                                    },
+                                    onRunMaintenance = ::handleMaintenanceRequest,
+                                    onDismissMaintenance = { maintenanceResult = null }
+                                )
+                            }
                         }
                     }
                 }
             }
+
+            if (showQueueDialog) {
+                PrintQueueDialog(
+                    queue = printQueue,
+                    onCancelActive = { cancelActiveJob() },
+                    onMoveUp = { jobId ->
+                        val idx = printQueue.indexOfFirst { it.id == jobId }
+                        if (idx > 0 && printQueue[idx].status == QueuedJobStatus.QUEUED &&
+                            printQueue[idx - 1].status == QueuedJobStatus.QUEUED
+                        ) {
+                            val mutable = printQueue.toMutableList()
+                            val item = mutable.removeAt(idx)
+                            mutable.add(idx - 1, item)
+                            printQueue = mutable
+                        }
+                    },
+                    onRemove = { jobId ->
+                        printQueue = printQueue.filterNot { it.id == jobId && it.status != QueuedJobStatus.PRINTING }
+                    },
+                    onRetry = { item -> retryQueueJob(item) },
+                    onClearFinished = {
+                        printQueue = printQueue.filter {
+                            it.status == QueuedJobStatus.QUEUED || it.status == QueuedJobStatus.PRINTING
+                        }
+                    },
+                    onDismiss = { showQueueDialog = false }
+                )
+            }
         }
     }
 
     @Composable
-    private fun StudioMasthead(
-        printerCount: Int,
-        isScanning: Boolean,
-        onRefresh: () -> Unit,
-        onAddManual: () -> Unit,
+    private fun StudioTopBar(
+        pendingQueueCount: Int,
+        totalQueueCount: Int,
+        onOpenQueue: () -> Unit,
+        onOpenTools: () -> Unit,
         onOpenSettings: () -> Unit
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "OpenPrint Studio",
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = StudioPalette.InkPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = if (isScanning && printerCount == 0) {
-                        "Looking for printers on Wi-Fi..."
-                    } else if (printerCount == 0) {
-                        "No printers found yet"
-                    } else if (printerCount == 1) {
-                        "1 printer ready"
-                    } else {
-                        "$printerCount printers ready"
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (printerCount > 0) StudioPalette.ReadyPine else StudioPalette.InkMuted
-                )
+        val c = StudioPalette.current
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = StudioSpacing.lg, vertical = StudioSpacing.sm)
+        ) {
+            // Left floating circular pill: Tools & Wi-Fi
+            Surface(
+                shape = CircleShape,
+                color = c.sheetSurface.copy(alpha = 0.92f),
+                border = BorderStroke(1.dp, c.hairline),
+                shadowElevation = if (c.isDark) 0.dp else 2.dp,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .semantics { contentDescription = "Tools & Wi-Fi" }
+                    .bouncyClickable(targetScale = 0.92f, role = Role.Button, onClick = onOpenTools)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    StudioIcons.Wifi(tint = c.inkPrimary, size = 18.dp)
+                }
             }
 
+            // Centered bold brand title
+            Text(
+                text = "OpenPrint",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = c.inkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 96.dp)
+            )
+
+            // Right floating circular pills: Job Queue Manager + Settings
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.align(Alignment.CenterEnd),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                HeaderIconButton(label = "Refresh", onClick = onRefresh, modifier = Modifier.weight(1f)) {
-                    StudioIcons.RadarScan(tint = StudioPalette.InkPrimary, size = 18.dp)
+                // Job Queue Manager circular pill (always visible for direct access)
+                Box {
+                    Surface(
+                        shape = CircleShape,
+                        color = c.sheetSurface.copy(alpha = 0.92f),
+                        border = BorderStroke(1.dp, c.hairline),
+                        shadowElevation = if (c.isDark) 0.dp else 2.dp,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .semantics { contentDescription = "Job Queue Manager" }
+                            .bouncyClickable(targetScale = 0.92f, role = Role.Button, onClick = onOpenQueue)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            StudioIcons.Queue(
+                                tint = if (pendingQueueCount > 0) c.accentPressInk else c.inkPrimary,
+                                size = 18.dp
+                            )
+                        }
+                    }
+                    if (totalQueueCount > 0) {
+                        val badgeCount = if (pendingQueueCount > 0) pendingQueueCount else totalQueueCount
+                        Surface(
+                            shape = CircleShape,
+                            color = if (pendingQueueCount > 0) c.accentPress else c.inkMuted,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .offset(x = 2.dp, y = (-2).dp)
+                        ) {
+                            Text(
+                                text = badgeCount.toString(),
+                                style = MaterialTheme.typography.labelSmall.tabular(),
+                                fontWeight = FontWeight.Bold,
+                                color = if (c.isDark) c.paperCanvas else c.sheetSurface,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
                 }
-                HeaderIconButton(label = "Add Printer", onClick = onAddManual, modifier = Modifier.weight(1f)) {
-                    StudioIcons.Plus(tint = StudioPalette.InkPrimary, size = 18.dp)
-                }
-                HeaderIconButton(label = "Settings", onClick = onOpenSettings, modifier = Modifier.weight(1f)) {
-                    StudioIcons.Sliders(tint = StudioPalette.InkPrimary, size = 18.dp)
+                Surface(
+                    shape = CircleShape,
+                    color = c.sheetSurface.copy(alpha = 0.92f),
+                    border = BorderStroke(1.dp, c.hairline),
+                    shadowElevation = if (c.isDark) 0.dp else 2.dp,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .semantics { contentDescription = "Print settings" }
+                        .bouncyClickable(targetScale = 0.92f, role = Role.Button, onClick = onOpenSettings)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        StudioIcons.Sliders(tint = c.inkPrimary, size = 18.dp)
+                    }
                 }
             }
-            HorizontalDivider(color = StudioPalette.Hairline)
+        }
+    }
+
+    @Composable
+    private fun PrintStageAndSheet(
+        printers: List<DiscoveredPrinter>,
+        selectedPrinter: DiscoveredPrinter?,
+        isScanning: Boolean,
+        printerListExpanded: Boolean,
+        docInfo: PageRenderer.DocumentInfo?,
+        docLoading: Boolean,
+        docError: String?,
+        previewBitmap: Bitmap?,
+        previewLoading: Boolean,
+        pageIndex: Int,
+        outputPageCount: Int,
+        selectedPageCount: Int,
+        selectedPageIndices: List<Int>,
+        secondaryIdBackBitmap: Bitmap?,
+        options: PrintJobOptions,
+        showFullOptions: Boolean,
+        isSheetCollapsed: Boolean,
+        isPrinting: Boolean,
+        scanPages: List<CapturedScanPage>,
+        modifier: Modifier = Modifier,
+        onOptionsChange: (PrintJobOptions) -> Unit,
+        onPrint: () -> Unit,
+        onTogglePrinterList: () -> Unit,
+        onSelectPrinter: (DiscoveredPrinter) -> Unit,
+        onAddManualPrinter: () -> Unit,
+        onRefreshPrinters: () -> Unit,
+        onScanPagesChange: (List<CapturedScanPage>) -> Unit,
+        onPrintScanBitmaps: (List<Bitmap>) -> Unit,
+        onToggleDuplex: (Boolean) -> Unit,
+        onPickAnyFile: () -> Unit,
+        onPickPhoto: () -> Unit,
+        onOpenWebDialog: () -> Unit,
+        onToggleFullOptions: () -> Unit,
+        onToggleSheetCollapsed: () -> Unit,
+        onExpandSheet: () -> Unit,
+        onCollapseSheet: () -> Unit,
+        onOpenPreview: () -> Unit,
+        onRotate: () -> Unit,
+        onClearDocument: () -> Unit,
+        onPrevPage: () -> Unit,
+        onNextPage: () -> Unit,
+        onFlipSide: () -> Unit
+    ) {
+        val c = StudioPalette.current
+        val isReduced = isReducedMotion()
+        val haptic = LocalHapticFeedback.current
+        val scanAccent = if (c.isDark) Color(0xFF00BCD4) else Color(0xFF00838F)
+        val scanAccentSoft = if (c.isDark) Color(0xFF102830) else Color(0xFFE0F7FA)
+        val scanAccentInk = if (c.isDark) Color(0xFF80DEEA) else Color(0xFF006064)
+        // Print/Scan dynamic stage & sheet state
+        val context = LocalContext.current
+        val scope = rememberCoroutineScope()
+
+        var isScannerMode by rememberSaveable { mutableStateOf(false) }
+        var scanDiscoverySeed by remember { mutableIntStateOf(0) }
+        var discoveredScanners by remember { mutableStateOf<List<EsclScannerEndpoint>>(emptyList()) }
+        var manualScanners by remember { mutableStateOf<List<EsclScannerEndpoint>>(emptyList()) }
+        var isDiscoveringScanners by remember { mutableStateOf(false) }
+        var selectedScannerId by rememberSaveable { mutableStateOf<String?>(PrinterStore.getLastSelectedScannerId(context)) }
+        var scannerCaps by remember { mutableStateOf<EsclCapabilities?>(null) }
+        var selectedDpi by rememberSaveable { mutableIntStateOf(PrinterStore.getLastScanDpi(context)) }
+        var selectedScanColorMode by rememberSaveable { mutableStateOf(PrinterStore.getLastScanColorMode(context)) }
+        var selectedScanSource by rememberSaveable { mutableStateOf(PrinterStore.getLastScanSource(context)) }
+        var isScanningPage by remember { mutableStateOf(false) }
+        var scanPhaseText by remember { mutableStateOf("Connecting to scanner...") }
+        var scanStatusMessage by remember { mutableStateOf<String?>(null) }
+        var scanStatusIsError by remember { mutableStateOf(false) }
+        var showManualScannerForm by rememberSaveable { mutableStateOf(false) }
+        var manualScannerHost by rememberSaveable { mutableStateOf("") }
+        var manualScannerPort by rememberSaveable { mutableStateOf("80") }
+        var manualScannerError by remember { mutableStateOf<String?>(null) }
+
+        val allScanners = remember(discoveredScanners, manualScanners) {
+            ScanCaptureHelpers.mergeScannerEndpoints(discoveredScanners, manualScanners)
+        }
+        val selectedScanner = remember(allScanners, selectedScannerId) {
+            allScanners.firstOrNull { it.id == selectedScannerId } ?: allScanners.firstOrNull()
+        }
+
+        LaunchedEffect(isScannerMode, scanDiscoverySeed) {
+            if (!isScannerMode) return@LaunchedEffect
+            isDiscoveringScanners = true
+            discoveredScanners = emptyList()
+            try {
+                MdnsDiscovery(context).discoverScanners().collect { endpoint ->
+                    val updated = ScanCaptureHelpers.mergeScannerEndpoints(discoveredScanners, listOf(endpoint))
+                    if (updated != discoveredScanners) {
+                        discoveredScanners = updated
+                    }
+                    if (selectedScannerId == null) {
+                        selectedScannerId = updated.firstOrNull()?.id ?: endpoint.id
+                    }
+                    isDiscoveringScanners = false
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                isDiscoveringScanners = false
+            }
+        }
+
+        LaunchedEffect(isScannerMode, selectedScanner?.id) {
+            if (!isScannerMode) return@LaunchedEffect
+            val target = selectedScanner ?: run {
+                scannerCaps = null
+                return@LaunchedEffect
+            }
+            EsclScannerClient.getCapabilities(target).onSuccess { caps ->
+                scannerCaps = caps
+                val dpis = ScanCaptureHelpers.resolveDpiOptions(caps)
+                if (selectedDpi !in dpis) selectedDpi = dpis.firstOrNull { it == 300 } ?: dpis.first()
+                val colors = ScanCaptureHelpers.resolveColorOptions(caps)
+                if (colors.none { it.equals(selectedScanColorMode, ignoreCase = true) }) {
+                    selectedScanColorMode = colors.first()
+                }
+                val sources = ScanCaptureHelpers.resolveSourceOptions(caps)
+                if (sources.none { it.equals(selectedScanSource, ignoreCase = true) }) {
+                    selectedScanSource = sources.first()
+                }
+            }
+        }
+
+        val importScanImageLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.GetContent()
+        ) { uri ->
+            if (uri == null) return@rememberLauncherForActivityResult
+            scope.launch {
+                val bmp = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.use { stream ->
+                            decodeSampledBitmapFromBytes(stream.readBytes(), maxEdgePx = 2200)
+                        }
+                    }.getOrNull()
+                }
+                if (bmp != null) {
+                    val nextNum = scanPages.size + 1
+                    val page = CapturedScanPage(
+                        id = ScanCaptureHelpers.nextId(),
+                        label = "Imported Page $nextNum",
+                        sourceBitmap = bmp,
+                        processedBitmap = bmp
+                    )
+                    onScanPagesChange(scanPages + page)
+                    scanStatusMessage = "Added Imported Page $nextNum"
+                    scanStatusIsError = false
+                } else {
+                    scanStatusMessage = "Could not decode selected image"
+                    scanStatusIsError = true
+                }
+            }
+        }
+
+        val exportScanPdfLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.CreateDocument("application/pdf")
+        ) { destUri ->
+            if (destUri == null || scanPages.isEmpty()) return@rememberLauncherForActivityResult
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val tempPdf = File(context.cacheDir, "scan_export_${System.currentTimeMillis()}.pdf")
+                        try {
+                            DocumentScanProcessor.saveBitmapsAsPdf(
+                                context = context,
+                                bitmaps = scanPages.map { it.processedBitmap },
+                                outFile = tempPdf
+                            )
+                            val outStream = context.contentResolver.openOutputStream(destUri)
+                                ?: error("Could not open destination PDF file")
+                            outStream.use { dst ->
+                                tempPdf.inputStream().use { src ->
+                                    src.copyTo(dst)
+                                    dst.flush()
+                                }
+                            }
+                        } finally {
+                            tempPdf.delete()
+                        }
+                    }
+                }
+                result.onSuccess {
+                    scanStatusMessage = "Exported ${scanPages.size} page(s) as PDF"
+                    scanStatusIsError = false
+                }.onFailure { err ->
+                    scanStatusMessage = err.message ?: "PDF export failed"
+                    scanStatusIsError = true
+                }
+            }
+        }
+
+        val optionsExpanded = showFullOptions && !isScannerMode && docInfo != null && !isSheetCollapsed
+        val density = LocalDensity.current
+        var restingSheetHeightPx by remember { mutableIntStateOf(0) }
+        val stageAlpha by animateFloatAsState(
+            targetValue = if (optionsExpanded) 0f else 1f,
+            animationSpec = if (isReduced) snap() else tween(StudioMotion.QuickDurationMs),
+            label = "stage-alpha"
+        )
+        val stageScale by animateFloatAsState(
+            targetValue = if (optionsExpanded) 0.96f else 1f,
+            animationSpec = if (isReduced) snap() else tween(StudioMotion.StandardDurationMs, easing = StudioMotion.EaseOutExpo),
+            label = "stage-scale"
+        )
+
+        BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+            val maxSheetHeight = maxHeight
+            val restingSheetHeightDp = with(density) { restingSheetHeightPx.toDp() }
+
+            // 1. Floating Document Stage (stationary size; GPU-only fade & scale when options expand)
+            Column(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        alpha = stageAlpha
+                        scaleX = stageScale
+                        scaleY = stageScale
+                    }
+            ) {
+            val stageHasContent = if (isScannerMode) scanPages.isNotEmpty() else docInfo != null
+            val targetStageHalo = if (isScannerMode) {
+                scanAccent.copy(alpha = if (c.isDark) 0.14f else 0.10f)
+            } else {
+                if (c.isDark) Color(0xFF23303E).copy(alpha = 0.45f) else c.matteWell.copy(alpha = 0.65f)
+            }
+            val stageHalo by animateColorAsState(
+                targetValue = targetStageHalo,
+                animationSpec = if (isReduced) snap() else tween(StudioMotion.StandardDurationMs, easing = StudioMotion.EaseOutExpo),
+                label = "stage-halo"
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(stageHalo, Color.Transparent),
+                            radius = 900f
+                        )
+                    )
+                    .padding(
+                        start = StudioSpacing.lg,
+                        end = StudioSpacing.lg,
+                        top = StudioSpacing.md,
+                        bottom = if (stageHasContent) 0.dp else StudioSpacing.md
+                    )
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(StudioSpacing.md)
+                ) {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        val stageTitle = if (isScannerMode) {
+                            if (scanPages.isNotEmpty()) {
+                                "${scanPages.size} Scanned Page${if (scanPages.size == 1) "" else "s"}"
+                            } else {
+                                "Ready to Scan"
+                            }
+                        } else {
+                            docInfo?.displayName ?: "Ready to Print"
+                        }
+                        Text(
+                            text = stageTitle,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = c.inkPrimary,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(horizontal = 52.dp)
+                                .basicMarquee()
+                        )
+                        if (stageHasContent) {
+                            Surface(
+                                shape = CircleShape,
+                                color = c.sheetSurface.copy(alpha = 0.92f),
+                                border = BorderStroke(1.dp, c.hairline),
+                                shadowElevation = if (c.isDark) 0.dp else 2.dp,
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .bouncyClickable(
+                                        targetScale = 0.92f,
+                                        role = Role.Button,
+                                        onClick = {
+                                            if (isScannerMode) {
+                                                onScanPagesChange(emptyList())
+                                                scanStatusMessage = null
+                                            } else {
+                                                onClearDocument()
+                                            }
+                                        }
+                                    )
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    StudioIcons.Close(tint = c.inkPrimary, size = 16.dp)
+                                }
+                            }
+                        }
+                    }
+
+                    // Floating Paper Preview (expands to vertical all-pages list when sheet is collapsed)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(
+                                    if (stageHasContent) {
+                                        Modifier
+                                            .graphicsLayer {
+                                                compositingStrategy = CompositingStrategy.Offscreen
+                                            }
+                                            .drawWithContent {
+                                                drawContent()
+                                                drawRect(
+                                                    brush = Brush.verticalGradient(
+                                                        0.58f to Color.Black,
+                                                        0.74f to Color.Black.copy(alpha = 0.72f),
+                                                        0.88f to Color.Black.copy(alpha = 0.24f),
+                                                        1f to Color.Transparent
+                                                    ),
+                                                    blendMode = BlendMode.DstIn
+                                                )
+                                            }
+                                    } else {
+                                        Modifier
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                        AnimatedContent(
+                            targetState = isScannerMode,
+                            transitionSpec = {
+                                if (isReduced) {
+                                    fadeIn(snap()) togetherWith fadeOut(snap())
+                                } else {
+                                    val dir = if (targetState) 1 else -1
+                                    (slideInHorizontally(tween(StudioMotion.StandardDurationMs, easing = StudioMotion.EaseOutExpo)) { w -> dir * (w / 6) } +
+                                        fadeIn(tween(StudioMotion.StandardDurationMs, easing = StudioMotion.EaseOutExpo))) togetherWith
+                                        (slideOutHorizontally(tween(StudioMotion.QuickDurationMs)) { w -> -dir * (w / 6) } +
+                                            fadeOut(tween(StudioMotion.QuickDurationMs)))
+                                }
+                            },
+                            label = "stage-mode-transition",
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) { scannerStage ->
+                        if (scannerStage) {
+                            when {
+                                isScanningPage -> {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
+                                    ) {
+                                        CircularProgressIndicator(
+                                            color = c.accentPress,
+                                            strokeWidth = 2.5.dp,
+                                            modifier = Modifier.size(28.dp)
+                                        )
+                                        Text(
+                                            text = scanPhaseText,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = c.inkMuted,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                }
+                                scanPages.isNotEmpty() -> {
+                                    LazyColumn(
+                                        modifier = Modifier.fillMaxSize(),
+                                        verticalArrangement = Arrangement.spacedBy(StudioSpacing.md),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        contentPadding = PaddingValues(top = 4.dp, bottom = 56.dp)
+                                    ) {
+                                        items(scanPages.size, key = { scanPages[it].id }) { idx ->
+                                            val page = scanPages[idx]
+                                            val aspect = (page.processedBitmap.width.toFloat() /
+                                                page.processedBitmap.height.coerceAtLeast(1).toFloat())
+                                                .coerceIn(0.55f, 1.8f)
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .aspectRatio(aspect)
+                                                    .clip(RoundedCornerShape(StudioPalette.ControlRadius))
+                                                    .background(Color.White)
+                                                    .border(1.dp, c.hairline, RoundedCornerShape(StudioPalette.ControlRadius))
+                                                    .bouncyClickable(targetScale = 0.99f, role = Role.Button, onClick = onToggleSheetCollapsed),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Image(
+                                                    bitmap = page.processedBitmap.asImageBitmap(),
+                                                    contentDescription = page.label,
+                                                    contentScale = ContentScale.Fit,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = scanAccentSoft.copy(alpha = 0.94f),
+                                                    border = BorderStroke(1.dp, scanAccent.copy(alpha = 0.5f)),
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomEnd)
+                                                        .padding(8.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "${idx + 1} / ${scanPages.size}",
+                                                        style = MaterialTheme.typography.labelSmall.tabular(),
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = scanAccentInk,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                else -> {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(StudioPalette.CardRadius),
+                                            color = scanAccentSoft,
+                                            border = BorderStroke(1.dp, scanAccent.copy(alpha = 0.45f)),
+                                            modifier = Modifier.size(64.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                StudioIcons.Scanner(tint = scanAccent, size = 28.dp)
+                                            }
+                                        }
+                                        Text(
+                                            text = if (selectedScanner != null) {
+                                                "Place document on ${selectedScanner.name}"
+                                            } else {
+                                                "Searching for network scanners or import a photo"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = c.inkMuted,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = c.sheetSurface,
+                                            border = BorderStroke(1.dp, c.hairline),
+                                            modifier = Modifier
+                                                .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                                .clip(CircleShape)
+                                                .bouncyClickable(targetScale = 0.95f, role = Role.Button) {
+                                                    importScanImageLauncher.launch("image/*")
+                                                }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                StudioIcons.PhotoFrame(tint = c.inkMuted, size = 15.dp)
+                                                Text(
+                                                    text = "Import Photo",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = c.inkPrimary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                        when {
+                            docLoading -> {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = c.accentPress,
+                                        strokeWidth = 2.5.dp,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                    Text(
+                                        text = "Preparing document...",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = c.inkMuted
+                                    )
+                                }
+                            }
+                            docInfo != null && isSheetCollapsed -> {
+                                DocumentAllPagesVerticalPreview(
+                                    docInfo = docInfo,
+                                    selectedPageIndices = selectedPageIndices,
+                                    outputPageCount = outputPageCount,
+                                    options = options,
+                                    secondaryIdBackBitmap = secondaryIdBackBitmap,
+                                    onTapDocument = onToggleSheetCollapsed,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            docInfo != null -> {
+                                val paperAspect = previewAspectRatio(options.paperSize, options.orientation)
+                                RealisticPageCurlPreview(
+                                    pageIndex = pageIndex,
+                                    outputPageCount = outputPageCount,
+                                    previewBitmap = previewBitmap,
+                                    previewLoading = previewLoading,
+                                    options = options,
+                                    paperAspect = paperAspect,
+                                    dragAccumulator = 0f,
+                                    isDuplex = options.duplexMode != DuplexMode.SIMPLEX,
+                                    onInspectZoom = onToggleSheetCollapsed,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            else -> {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(StudioPalette.CardRadius),
+                                        color = c.sheetSurface,
+                                        border = BorderStroke(1.dp, c.hairline),
+                                        shadowElevation = if (c.isDark) 0.dp else 4.dp,
+                                        modifier = Modifier
+                                            .width(156.dp)
+                                            .height(176.dp)
+                                            .clip(RoundedCornerShape(StudioPalette.CardRadius))
+                                            .bouncyClickable(targetScale = 0.97f, role = Role.Button, onClick = onPickAnyFile)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.fillMaxSize().padding(StudioSpacing.md),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center
+                                        ) {
+                                            StudioIcons.Document(tint = c.accentPress, size = 28.dp)
+                                            Spacer(Modifier.height(StudioSpacing.sm))
+                                            Text(
+                                                text = "Tap to select\nPDF or Photo",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = c.inkMuted,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = c.sheetSurface,
+                                        border = BorderStroke(1.dp, c.hairline),
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                            .clip(CircleShape)
+                                            .bouncyClickable(targetScale = 0.95f, role = Role.Button, onClick = onOpenWebDialog)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            StudioIcons.Globe(tint = c.inkMuted, size = 15.dp)
+                                            Text(
+                                                text = "Web URL",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = c.inkPrimary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        }
+                        }
+                        }
+
+                        val showPreviewPill = !isSheetCollapsed && (
+                            (!isScannerMode && docInfo != null) ||
+                                (isScannerMode && scanPages.isNotEmpty())
+                            )
+                        if (showPreviewPill) {
+                            Surface(
+                                shape = CircleShape,
+                                color = c.sheetSurface.copy(alpha = 0.94f),
+                                border = BorderStroke(0.75.dp, c.hairline.copy(alpha = 0.65f)),
+                                shadowElevation = if (c.isDark) 0.dp else 4.dp,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 8.dp)
+                                    .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                    .clip(CircleShape)
+                                    .bouncyClickable(
+                                        targetScale = 0.95f,
+                                        role = Role.Button,
+                                        onClick = if (isScannerMode) onToggleSheetCollapsed else onOpenPreview
+                                    )
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    StudioIcons.Eye(
+                                        tint = if (isScannerMode) scanAccent else c.inkMuted,
+                                        size = 16.dp
+                                    )
+                                    val previewPillLabel = if (isScannerMode) {
+                                        if (scanPages.size > 1) "Preview · ${scanPages.size}p" else "Preview"
+                                    } else {
+                                        if (outputPageCount > 1) "Preview · ${pageIndex + 1}/$outputPageCount" else "Preview"
+                                    }
+                                    Text(
+                                        text = previewPillLabel,
+                                        style = MaterialTheme.typography.labelMedium.tabular(),
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = c.inkPrimary
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (isScannerMode && scanStatusMessage != null) {
+                        StudioStatusBadge(
+                            text = scanStatusMessage!!,
+                            tone = if (scanStatusIsError) StudioBadgeTone.Alert else StudioBadgeTone.Ready
+                        )
+                    } else if (!isScannerMode && docError != null) {
+                        StudioStatusBadge(text = docError, tone = StudioBadgeTone.Alert)
+                    }
+                }
+            }
+            }
+            Spacer(
+                modifier = Modifier.height(
+                    if (restingSheetHeightPx > 0) restingSheetHeightDp + StudioSpacing.md else 0.dp
+                )
+            )
+            }
+
+            // 2. Borderless Elevated Rounded Sheet Card (anchored at bottom; expands smoothly upward)
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = c.sheetSurface,
+                border = if (c.isDark) BorderStroke(0.5.dp, c.hairline.copy(alpha = 0.4f)) else null,
+                shadowElevation = if (c.isDark) 0.dp else 10.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .heightIn(max = maxSheetHeight)
+                    .onGloballyPositioned { coords ->
+                        if (!optionsExpanded && !printerListExpanded) {
+                            restingSheetHeightPx = coords.size.height
+                        }
+                    }
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Drag handle pill (expands/collapses sheet via tap or vertical drag gesture)
+                    var handleDragOffsetY by remember { mutableFloatStateOf(0f) }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .pointerInput(isSheetCollapsed, showFullOptions, docInfo != null) {
+                                detectVerticalDragGestures(
+                                    onDragStart = { handleDragOffsetY = 0f },
+                                    onDragEnd = {
+                                        if (handleDragOffsetY > 36f) {
+                                            onCollapseSheet()
+                                        } else if (handleDragOffsetY < -36f) {
+                                            onExpandSheet()
+                                        }
+                                        handleDragOffsetY = 0f
+                                    },
+                                    onDragCancel = { handleDragOffsetY = 0f },
+                                    onVerticalDrag = { _, dragAmount ->
+                                        handleDragOffsetY += dragAmount
+                                    }
+                                )
+                            }
+                            .then(
+                                if (isSheetCollapsed) {
+                                    Modifier
+                                        .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
+                                        .bouncyClickable(targetScale = 0.98f, role = Role.Button, onClick = onToggleSheetCollapsed)
+                                        .padding(vertical = 4.dp)
+                                } else if (docInfo != null) {
+                                    Modifier
+                                        .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
+                                        .bouncyClickable(targetScale = 0.98f, role = Role.Button, onClick = onToggleFullOptions)
+                                        .padding(vertical = 4.dp)
+                                } else {
+                                    Modifier.padding(vertical = 2.dp)
+                                }
+                            )
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(36.dp)
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(c.hairline)
+                        )
+                    }
+
+                    // Split Printer / Scanner Header (matches wireframe)
+                    val chevronRot by animateFloatAsState(
+                        targetValue = if (printerListExpanded) -90f else 90f,
+                        animationSpec = if (isReduced) snap() else StudioMotion.settleSpring(),
+                        label = "printer-chevron-rot"
+                    )
+                    val activeHeaderBg by animateColorAsState(
+                        targetValue = if (isScannerMode) {
+                            if (c.isDark) Color(0xFF14242A) else Color(0xFFEBF7F9)
+                        } else {
+                            c.paperCanvas
+                        },
+                        animationSpec = if (isReduced) snap() else tween(StudioMotion.StandardDurationMs, easing = StudioMotion.EaseOutExpo),
+                        label = "header-bg-color"
+                    )
+                    val activeHeaderBorderColor by animateColorAsState(
+                        targetValue = if (isScannerMode) scanAccent.copy(alpha = 0.45f) else c.hairline,
+                        animationSpec = if (isReduced) snap() else tween(StudioMotion.StandardDurationMs, easing = StudioMotion.EaseOutExpo),
+                        label = "header-border-color"
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(StudioPalette.ControlRadius),
+                        color = activeHeaderBg,
+                        border = BorderStroke(1.dp, activeHeaderBorderColor),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min)
+                                .defaultMinSize(minHeight = 56.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AnimatedVisibility(
+                                visible = isScannerMode,
+                                enter = if (isReduced) fadeIn(snap()) else fadeIn(tween(StudioMotion.StandardDurationMs, easing = StudioMotion.EaseOutExpo)) + expandHorizontally(StudioMotion.settleSpring(), expandFrom = Alignment.Start),
+                                exit = if (isReduced) fadeOut(snap()) else fadeOut(tween(StudioMotion.QuickDurationMs)) + shrinkHorizontally(StudioMotion.settleSpring(), shrinkTowards = Alignment.Start)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxHeight(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    // Left inactive Printer mode button (Wireframe Top-Right)
+                                    Surface(
+                                        shape = RoundedCornerShape(topStart = StudioPalette.ControlRadius, bottomStart = StudioPalette.ControlRadius),
+                                        color = if (c.isDark) c.paperCanvas else c.matteWell,
+                                        modifier = Modifier
+                                            .defaultMinSize(minWidth = 58.dp)
+                                            .fillMaxHeight()
+                                            .clip(RoundedCornerShape(topStart = StudioPalette.ControlRadius, bottomStart = StudioPalette.ControlRadius))
+                                            .bouncyClickable(targetScale = 0.92f, role = Role.Tab) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                isScannerMode = false
+                                            }
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center
+                                        ) {
+                                            StudioIcons.Printer(tint = c.inkMuted, size = 18.dp)
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                text = "Print",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Medium,
+                                                color = c.inkMuted
+                                            )
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .width(1.dp)
+                                            .fillMaxHeight()
+                                            .padding(vertical = 4.dp)
+                                            .background(scanAccent.copy(alpha = 0.25f))
+                                    )
+                                }
+                            }
+
+                            // Active device name + dropdown chevron + mode icon
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .defaultMinSize(minHeight = 56.dp)
+                                    .bouncyClickable(
+                                        targetScale = 0.98f,
+                                        role = Role.Button,
+                                        onClick = if (isSheetCollapsed) onToggleSheetCollapsed else onTogglePrinterList
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    val headerTitle = if (isScannerMode) {
+                                        selectedScanner?.name ?: "Select Scanner"
+                                    } else {
+                                        selectedPrinter?.name ?: "Select Printer"
+                                    }
+                                    Text(
+                                        text = headerTitle,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = c.inkPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val deviceSub = when {
+                                        isSheetCollapsed && isScannerMode -> "Tap to expand controls · ${scanPages.size} scanned"
+                                        isSheetCollapsed -> "Tap to expand controls · ${outputPageCount}p"
+                                        isScannerMode && isDiscoveringScanners -> "Searching eSCL network scanners…"
+                                        isScannerMode && selectedScanner != null -> "${selectedScanner.host}:${selectedScanner.port} · ${selectedDpi} DPI"
+                                        isScannerMode -> "No scanner found · tap to add by IP"
+                                        isScanning -> "Scanning Wi-Fi, USB & Bluetooth…"
+                                        selectedPrinter != null -> "${selectedPrinter.transport.label} · ${selectedPrinter.host}"
+                                        else -> "Searching Wi-Fi, USB & Bluetooth"
+                                    }
+                                    Text(
+                                        text = deviceSub,
+                                        style = MaterialTheme.typography.labelSmall.tabular(),
+                                        color = c.inkMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    val statusPillText = when {
+                                        isScannerMode && selectedScanner != null -> "eSCL"
+                                        isScannerMode -> "Offline"
+                                        selectedPrinter != null -> "Ready"
+                                        else -> "Searching"
+                                    }
+                                    val hasActiveDevice = if (isScannerMode) selectedScanner != null else selectedPrinter != null
+                                    Surface(
+                                        shape = RoundedCornerShape(StudioPalette.BadgeRadius),
+                                        color = when {
+                                            !hasActiveDevice -> c.matteWell
+                                            isScannerMode -> scanAccentSoft
+                                            else -> c.readyPineSoft
+                                        },
+                                        border = BorderStroke(
+                                            0.5.dp,
+                                            when {
+                                                !hasActiveDevice -> c.hairline
+                                                isScannerMode -> scanAccent.copy(alpha = 0.45f)
+                                                else -> c.readyPine.copy(alpha = 0.40f)
+                                            }
+                                        )
+                                    ) {
+                                        Text(
+                                            text = statusPillText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = when {
+                                                !hasActiveDevice -> c.inkMuted
+                                                isScannerMode -> scanAccentInk
+                                                else -> c.readyPine
+                                            },
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    Box(modifier = Modifier.graphicsLayer { rotationZ = chevronRot }) {
+                                        StudioIcons.Chevron(
+                                            tint = if (isScannerMode) scanAccent else c.accentPress,
+                                            size = 16.dp
+                                        )
+                                    }
+                                    AnimatedContent(
+                                        targetState = isScannerMode,
+                                        transitionSpec = {
+                                            if (isReduced) {
+                                                fadeIn(snap()) togetherWith fadeOut(snap())
+                                            } else {
+                                                fadeIn(tween(StudioMotion.QuickDurationMs)) togetherWith fadeOut(tween(StudioMotion.QuickDurationMs))
+                                            }
+                                        },
+                                        label = "header-mode-icon"
+                                    ) { scannerActive ->
+                                        if (scannerActive) {
+                                            StudioIcons.Scanner(tint = scanAccent, size = 20.dp)
+                                        } else {
+                                            StudioIcons.Printer(tint = c.accentPress, size = 20.dp)
+                                        }
+                                    }
+                                }
+                            }
+
+                            AnimatedVisibility(
+                                visible = !isScannerMode,
+                                enter = if (isReduced) fadeIn(snap()) else fadeIn(tween(StudioMotion.StandardDurationMs, easing = StudioMotion.EaseOutExpo)) + expandHorizontally(StudioMotion.settleSpring(), expandFrom = Alignment.End),
+                                exit = if (isReduced) fadeOut(snap()) else fadeOut(tween(StudioMotion.QuickDurationMs)) + shrinkHorizontally(StudioMotion.settleSpring(), shrinkTowards = Alignment.End)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxHeight(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    // Right inactive Scanner mode button (Wireframe Top-Left)
+                                    Box(
+                                        modifier = Modifier
+                                            .width(1.dp)
+                                            .fillMaxHeight()
+                                            .padding(vertical = 4.dp)
+                                            .background(c.hairline)
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(topEnd = StudioPalette.ControlRadius, bottomEnd = StudioPalette.ControlRadius),
+                                        color = if (c.isDark) c.paperCanvas else c.matteWell,
+                                        modifier = Modifier
+                                            .defaultMinSize(minWidth = 58.dp)
+                                            .fillMaxHeight()
+                                            .clip(RoundedCornerShape(topEnd = StudioPalette.ControlRadius, bottomEnd = StudioPalette.ControlRadius))
+                                            .bouncyClickable(targetScale = 0.92f, role = Role.Tab) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                isScannerMode = true
+                                            }
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center
+                                        ) {
+                                            StudioIcons.Scanner(tint = c.inkMuted, size = 18.dp)
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                text = "Scan",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Medium,
+                                                color = c.inkMuted
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = !isSheetCollapsed,
+                        modifier = Modifier.then(if (optionsExpanded) Modifier.weight(1f, fill = false) else Modifier),
+                        enter = if (isReduced) fadeIn(snap()) else fadeIn(tween(StudioMotion.StandardDurationMs, easing = StudioMotion.EaseOutExpo)) + expandVertically(StudioMotion.settleSpring()),
+                        exit = if (isReduced) fadeOut(snap()) else fadeOut(tween(StudioMotion.QuickDurationMs)) + shrinkVertically(StudioMotion.settleSpring())
+                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+
+                    // Expandable inline printer/scanner switcher (with Refresh top-right & Add centered bottom)
+                    val activeDeviceMissing = if (isScannerMode) selectedScanner == null else selectedPrinter == null
+                    val activeDiscoveryRunning = if (isScannerMode) isDiscoveringScanners else isScanning
+                    AnimatedVisibility(
+                        visible = printerListExpanded || activeDeviceMissing,
+                        enter = if (isReduced) fadeIn(snap()) else fadeIn(tween(StudioMotion.StandardDurationMs, easing = StudioMotion.EaseOutExpo)) + expandVertically(StudioMotion.settleSpring()),
+                        exit = if (isReduced) fadeOut(snap()) else fadeOut(tween(StudioMotion.QuickDurationMs)) + shrinkVertically(StudioMotion.settleSpring())
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            // Header row with section title & refresh button (Wireframe Bottom-Left / Bottom-Right)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (isScannerMode) "DISCOVERED SCANNERS (eSCL)" else "DISCOVERED PRINTERS",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isScannerMode) scanAccent else c.accentPress
+                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = c.matteWell,
+                                    border = BorderStroke(1.dp, c.hairline),
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .bouncyClickable(
+                                            targetScale = 0.95f,
+                                            role = Role.Button,
+                                            onClick = {
+                                                if (isScannerMode) scanDiscoverySeed++ else onRefreshPrinters()
+                                            }
+                                        )
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        val refreshTint = if (isScannerMode) scanAccent else c.accentPressInk
+                                        StudioIcons.Reset(
+                                            tint = if (activeDiscoveryRunning) refreshTint else c.inkPrimary,
+                                            size = 14.dp
+                                        )
+                                        Text(
+                                            text = if (activeDiscoveryRunning) "Scanning…" else "Refresh",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (activeDiscoveryRunning) refreshTint else c.inkPrimary
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (isScannerMode) {
+                                if (allScanners.isEmpty()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(StudioPalette.ControlRadius),
+                                        color = c.paperCanvas,
+                                        border = BorderStroke(1.dp, c.hairline),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "No eSCL scanners discovered yet.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = c.inkMuted,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
+                                        )
+                                    }
+                                } else {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        allScanners.forEach { scanner ->
+                                            val active = scanner.id == selectedScanner?.id
+                                            Surface(
+                                                shape = RoundedCornerShape(StudioPalette.ControlRadius),
+                                                color = if (active) scanAccentSoft else c.paperCanvas,
+                                                border = BorderStroke(1.dp, if (active) scanAccent else c.hairline),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                                    .clip(RoundedCornerShape(StudioPalette.ControlRadius))
+                                                    .bouncyClickable(targetScale = 0.98f, role = Role.Button) {
+                                                        selectedScannerId = scanner.id
+                                                        if (printerListExpanded) onTogglePrinterList()
+                                                    }
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = scanner.name,
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            color = if (active) scanAccentInk else c.inkPrimary,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = "${scanner.host}:${scanner.port}${scanner.rootPath}",
+                                                            style = MaterialTheme.typography.labelSmall.tabular(),
+                                                            color = c.inkMuted
+                                                        )
+                                                    }
+                                                    if (active) {
+                                                        StudioIcons.Checkmark(tint = scanAccentInk, size = 16.dp)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                AnimatedVisibility(visible = showManualScannerForm) {
+                                    Surface(
+                                        shape = RoundedCornerShape(StudioPalette.ControlRadius),
+                                        color = c.paperCanvas,
+                                        border = BorderStroke(1.dp, c.hairline),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                OutlinedTextField(
+                                                    value = manualScannerHost,
+                                                    onValueChange = { manualScannerHost = it; manualScannerError = null },
+                                                    label = { Text("Scanner IP / Host") },
+                                                    singleLine = true,
+                                                    modifier = Modifier.weight(2f)
+                                                )
+                                                OutlinedTextField(
+                                                    value = manualScannerPort,
+                                                    onValueChange = { manualScannerPort = it; manualScannerError = null },
+                                                    label = { Text("Port") },
+                                                    singleLine = true,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                            if (manualScannerError != null) {
+                                                Text(
+                                                    text = manualScannerError!!,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = c.alertVenetian
+                                                )
+                                            }
+                                            Button(
+                                                onClick = {
+                                                    val ep = ScanCaptureHelpers.buildManualEndpoint(
+                                                        rawHost = manualScannerHost,
+                                                        portText = manualScannerPort,
+                                                        rawPath = "/eSCL",
+                                                        useTls = false
+                                                    )
+                                                    if (ep == null) {
+                                                        manualScannerError = "Enter a valid IP/host and port"
+                                                    } else {
+                                                        manualScannerError = null
+                                                        manualScanners = manualScanners.filterNot { it.baseUrl() == ep.baseUrl() } + ep
+                                                        selectedScannerId = ep.id
+                                                        showManualScannerForm = false
+                                                    }
+                                                },
+                                                shape = CircleShape,
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = scanAccent,
+                                                    contentColor = if (c.isDark) Color(0xFF091418) else Color.White
+                                                ),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text("Connect Scanner")
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if (printers.isEmpty()) {
+                                Surface(
+                                    shape = RoundedCornerShape(StudioPalette.ControlRadius),
+                                    color = c.paperCanvas,
+                                    border = BorderStroke(1.dp, c.hairline),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = if (isScannerMode) "No scanners or MFPs discovered yet." else "No printers discovered yet.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = c.inkMuted,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
+                                    )
+                                }
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    printers.forEach { printer ->
+                                        val active = printer.id == selectedPrinter?.id
+                                        Surface(
+                                            shape = RoundedCornerShape(StudioPalette.ControlRadius),
+                                            color = if (active) c.accentPressSoft else c.paperCanvas,
+                                            border = BorderStroke(1.dp, if (active) c.accentPress else c.hairline),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                                .clip(RoundedCornerShape(StudioPalette.ControlRadius))
+                                                .bouncyClickable(targetScale = 0.98f, role = Role.Button) {
+                                                    onSelectPrinter(printer)
+                                                }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = printer.name,
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        color = if (active) c.accentPressInk else c.inkPrimary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = "${printer.transport.label} · ${printer.host}",
+                                                        style = MaterialTheme.typography.labelSmall.tabular(),
+                                                        color = c.inkMuted
+                                                    )
+                                                }
+                                                if (active) {
+                                                    StudioIcons.Checkmark(tint = c.accentPressInk, size = 16.dp)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Bottom-centered Add printer/scanner button (Wireframe Bottom-Left / Bottom-Right)
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = c.matteWell,
+                                    border = BorderStroke(1.dp, c.hairline),
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                        .clip(CircleShape)
+                                        .bouncyClickable(
+                                            targetScale = 0.95f,
+                                            role = Role.Button,
+                                            onClick = {
+                                                if (isScannerMode) {
+                                                    showManualScannerForm = !showManualScannerForm
+                                                } else {
+                                                    onAddManualPrinter()
+                                                }
+                                            }
+                                        )
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        val addAccent = if (isScannerMode) scanAccent else c.accentPress
+                                        StudioIcons.Plus(tint = addAccent, size = 15.dp)
+                                        Text(
+                                            text = if (isScannerMode) "Add Scanner by IP" else "Add Printer",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = addAccent
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    AnimatedContent(
+                        targetState = isScannerMode,
+                        modifier = Modifier.then(if (optionsExpanded) Modifier.weight(1f, fill = false) else Modifier),
+                        transitionSpec = {
+                            if (isReduced) {
+                                fadeIn(snap()) togetherWith fadeOut(snap())
+                            } else {
+                                val dir = if (targetState) 1 else -1
+                                (slideInHorizontally(tween(StudioMotion.StandardDurationMs, easing = StudioMotion.EaseOutExpo)) { w -> dir * (w / 8) } +
+                                    fadeIn(tween(StudioMotion.StandardDurationMs, easing = StudioMotion.EaseOutExpo))) togetherWith
+                                    (slideOutHorizontally(tween(StudioMotion.QuickDurationMs)) { w -> -dir * (w / 8) } +
+                                        fadeOut(tween(StudioMotion.QuickDurationMs)))
+                            }
+                        },
+                        label = "sheet-mode-ux"
+                    ) { scannerActive ->
+                    if (scannerActive) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            val dpiOptions = remember(scannerCaps) { ScanCaptureHelpers.resolveDpiOptions(scannerCaps) }
+                            val colorOptions = remember(scannerCaps) { ScanCaptureHelpers.resolveColorOptions(scannerCaps) }
+                            val sourceOptions = remember(scannerCaps) { ScanCaptureHelpers.resolveSourceOptions(scannerCaps) }
+
+                            // Resolution (DPI) row
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Resolution",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = c.inkPrimary
+                                )
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    dpiOptions.forEach { dpi ->
+                                        val selected = dpi == selectedDpi
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = if (selected) scanAccentSoft else c.matteWell,
+                                            border = BorderStroke(1.dp, if (selected) scanAccent else c.hairline),
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .bouncyClickable(targetScale = 0.95f, role = Role.RadioButton) {
+                                                    selectedDpi = dpi
+                                                }
+                                        ) {
+                                            Text(
+                                                text = "$dpi",
+                                                style = MaterialTheme.typography.labelSmall.tabular(),
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                                color = if (selected) scanAccentInk else c.inkPrimary,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            HorizontalDivider(thickness = 0.5.dp, color = c.hairline.copy(alpha = 0.55f))
+
+                            // Color Mode & Source cycle row
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Format",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = c.inkPrimary
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = scanAccentSoft,
+                                        border = BorderStroke(1.dp, scanAccent.copy(alpha = 0.45f)),
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .bouncyClickable(targetScale = 0.95f, role = Role.Button) {
+                                                val idx = colorOptions.indexOfFirst { it.equals(selectedScanColorMode, ignoreCase = true) }
+                                                selectedScanColorMode = colorOptions[(idx + 1) % colorOptions.size]
+                                            }
+                                    ) {
+                                        Text(
+                                            text = ScanCaptureHelpers.formatColorModeLabel(selectedScanColorMode),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = scanAccentInk,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = scanAccentSoft,
+                                        border = BorderStroke(1.dp, scanAccent.copy(alpha = 0.45f)),
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .bouncyClickable(targetScale = 0.95f, role = Role.Button) {
+                                                val idx = sourceOptions.indexOfFirst { it.equals(selectedScanSource, ignoreCase = true) }
+                                                selectedScanSource = sourceOptions[(idx + 1) % sourceOptions.size]
+                                            }
+                                    ) {
+                                        Text(
+                                            text = ScanCaptureHelpers.formatSourceLabel(selectedScanSource),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = scanAccentInk,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            HorizontalDivider(thickness = 0.5.dp, color = c.hairline.copy(alpha = 0.55f))
+
+                            // 4-Circle Scanner Actions Row
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                SheetCircleAction(
+                                    label = "Import",
+                                    active = false,
+                                    activeColorSoft = scanAccentSoft,
+                                    activeColorInk = scanAccentInk,
+                                    activeBorderColor = scanAccent.copy(alpha = 0.45f),
+                                    onClick = { importScanImageLauncher.launch("image/*") }
+                                ) { tint -> StudioIcons.PhotoFrame(tint = tint, size = 20.dp) }
+
+                                SheetCircleAction(
+                                    label = "Save PDF",
+                                    active = scanPages.isNotEmpty(),
+                                    activeColorSoft = scanAccentSoft,
+                                    activeColorInk = scanAccentInk,
+                                    activeBorderColor = scanAccent.copy(alpha = 0.45f),
+                                    onClick = {
+                                        if (scanPages.isNotEmpty()) {
+                                            exportScanPdfLauncher.launch("Scan_${System.currentTimeMillis()}.pdf")
+                                        }
+                                    }
+                                ) { tint -> StudioIcons.Document(tint = tint, size = 20.dp) }
+
+                                SheetCircleAction(
+                                    label = "Print",
+                                    active = scanPages.isNotEmpty() && selectedPrinter != null,
+                                    activeColorSoft = scanAccentSoft,
+                                    activeColorInk = scanAccentInk,
+                                    activeBorderColor = scanAccent.copy(alpha = 0.45f),
+                                    onClick = {
+                                        if (scanPages.isNotEmpty() && selectedPrinter != null) {
+                                            onPrintScanBitmaps(scanPages.map { it.processedBitmap })
+                                        }
+                                    }
+                                ) { tint -> StudioIcons.Printer(tint = tint, size = 20.dp) }
+
+                                SheetCircleAction(
+                                    label = "Clear",
+                                    active = scanPages.isNotEmpty(),
+                                    activeColorSoft = scanAccentSoft,
+                                    activeColorInk = scanAccentInk,
+                                    activeBorderColor = scanAccent.copy(alpha = 0.45f),
+                                    onClick = {
+                                        if (scanPages.isNotEmpty()) {
+                                            onScanPagesChange(emptyList())
+                                            scanStatusMessage = null
+                                        }
+                                    }
+                                ) { tint -> StudioIcons.Trash(tint = tint, size = 20.dp) }
+                            }
+
+                            // Bottom Pill CTA for Scanner Mode
+                            val canScan = selectedScanner != null && !isScanningPage
+                            val scanCtaLabel = when {
+                                isScanningPage -> "Scanning…"
+                                selectedScanner == null -> "Waiting for a Scanner"
+                                else -> "Scan with ${selectedScanner.name}"
+                            }
+                            val scanCtaFg = if (canScan) (if (c.isDark) Color(0xFF091418) else Color.White) else c.inkMuted
+                            Button(
+                                onClick = {
+                                    val ep = selectedScanner ?: return@Button
+                                    if (isScanningPage) return@Button
+                                    isScanningPage = true
+                                    scanPhaseText = "Submitting scan job to ${ep.name}..."
+                                    scanStatusMessage = null
+                                    scope.launch {
+                                        val caps = scannerCaps
+                                        val reqW = caps?.maxWidth300ths?.takeIf { it in 300..2480 } ?: 2480
+                                        val reqH = caps?.maxHeight300ths?.takeIf { it in 300..3508 } ?: 3508
+                                        val scanRes = EsclScannerClient.scanPage(
+                                            endpoint = ep,
+                                            dpi = selectedDpi,
+                                            colorMode = selectedScanColorMode,
+                                            source = selectedScanSource,
+                                            width300ths = reqW,
+                                            height300ths = reqH,
+                                            onStatus = { phase -> scanPhaseText = phase }
+                                        )
+                                        scanPhaseText = "Reconstructing raster image..."
+                                        val decoded = scanRes.mapCatching { bytes ->
+                                            withContext(Dispatchers.IO) {
+                                                decodeSampledBitmapFromBytes(bytes, maxEdgePx = 2200)
+                                                    ?: error("Scanner returned unsupported image format (${bytes.size} bytes)")
+                                            }
+                                        }
+                                        isScanningPage = false
+                                        decoded.onSuccess { bmp ->
+                                            val nextNum = scanPages.size + 1
+                                            val page = CapturedScanPage(
+                                                id = ScanCaptureHelpers.nextId(),
+                                                label = "Scan Page $nextNum (${selectedDpi} DPI)",
+                                                sourceBitmap = bmp,
+                                                processedBitmap = bmp
+                                            )
+                                            onScanPagesChange(scanPages + page)
+                                            scanStatusMessage = "Scanned page $nextNum from ${ep.name}"
+                                            scanStatusIsError = false
+                                        }.onFailure { err ->
+                                            scanStatusMessage = err.message ?: "Scan failed"
+                                            scanStatusIsError = true
+                                        }
+                                    }
+                                },
+                                enabled = canScan,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = scanAccent,
+                                    contentColor = scanCtaFg,
+                                    disabledContainerColor = c.matteWell,
+                                    disabledContentColor = c.inkMuted
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .pressDamp(0.96f, enabled = canScan)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    StudioIcons.Scanner(
+                                        tint = scanCtaFg,
+                                        size = 18.dp
+                                    )
+                                    Text(
+                                        text = scanCtaLabel,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(if (optionsExpanded) Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()) else Modifier),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                    if (docInfo == null) {
+                        HorizontalDivider(thickness = 0.5.dp, color = c.hairline.copy(alpha = 0.55f))
+                        Text(
+                            text = "Select a PDF, photo, or web page above to configure copies, paper, and two-sided printing.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = c.inkMuted
+                        )
+                    } else {
+                        // Two-Tone Hero Metric Line + Inline Copies Stepper
+                        val maxCopies = minOf(99, selectedPrinter?.capabilities?.maxCopies ?: 99).coerceAtLeast(1)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                val pageWord = if (outputPageCount == 1) "Page" else "Pages"
+                                Text(
+                                    text = buildAnnotatedString {
+                                        withStyle(SpanStyle(color = c.inkMuted, fontWeight = FontWeight.Medium)) {
+                                            append("${options.paperSize.label} ")
+                                        }
+                                        withStyle(SpanStyle(color = c.inkPrimary, fontWeight = FontWeight.Bold)) {
+                                            append("$outputPageCount $pageWord")
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.headlineSmall.tabular()
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = c.matteWell,
+                                    modifier = Modifier
+                                        .size(StudioSpacing.MinTouchTarget)
+                                        .clip(CircleShape)
+                                        .bouncyClickable(
+                                            targetScale = 0.92f,
+                                            enabled = options.copies > 1,
+                                            role = Role.Button
+                                        ) {
+                                            onOptionsChange(options.copy(copies = (options.copies - 1).coerceAtLeast(1)))
+                                        }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        StudioIcons.Minus(
+                                            tint = if (options.copies > 1) c.inkPrimary else c.inkSubtle,
+                                            size = 16.dp
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "${options.copies}×",
+                                    style = MaterialTheme.typography.titleMedium.tabular(),
+                                    fontWeight = FontWeight.Bold,
+                                    color = c.inkPrimary,
+                                    modifier = Modifier.padding(horizontal = 2.dp)
+                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = c.matteWell,
+                                    modifier = Modifier
+                                        .size(StudioSpacing.MinTouchTarget)
+                                        .clip(CircleShape)
+                                        .bouncyClickable(
+                                            targetScale = 0.92f,
+                                            enabled = options.copies < maxCopies,
+                                            role = Role.Button
+                                        ) {
+                                            onOptionsChange(options.copy(copies = (options.copies + 1).coerceAtMost(maxCopies)))
+                                        }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        StudioIcons.Plus(
+                                            tint = if (options.copies < maxCopies) c.inkPrimary else c.inkSubtle,
+                                            size = 16.dp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Scannable 2-row Key-Value Summary (reference mockup rhythm)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Paper:",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = c.inkMuted
+                                )
+                                Text(
+                                    text = "${options.paperSize.label} · ${options.orientation.label}",
+                                    style = MaterialTheme.typography.bodySmall.tabular(),
+                                    color = c.inkPrimary,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Output:",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = c.inkMuted
+                                )
+                                Text(
+                                    text = "${options.layoutMode.label} · ${options.colorMode.label}",
+                                    style = MaterialTheme.typography.bodySmall.tabular(),
+                                    color = c.inkPrimary,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+
+                        // Quick Two-Sided Toggle
+                        HorizontalDivider(thickness = 0.5.dp, color = c.hairline.copy(alpha = 0.55f))
+
+                        val duplexSupported = selectedPrinter?.capabilities?.duplexSupported != false
+                        val isDuplexOn = options.duplexMode != DuplexMode.SIMPLEX
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                .clip(RoundedCornerShape(StudioPalette.ControlRadius))
+                                .bouncyClickable(
+                                    targetScale = 0.99f,
+                                    enabled = duplexSupported,
+                                    role = Role.Switch
+                                ) {
+                                    onToggleDuplex(!isDuplexOn)
+                                }
+                                .padding(vertical = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Two-sided printing",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (duplexSupported) c.inkPrimary else c.inkMuted
+                                )
+                                val duplexSub = when {
+                                    !duplexSupported -> "Single-sided only on this printer"
+                                    options.duplexMode == DuplexMode.LONG_EDGE -> "Long-edge flip (book)"
+                                    options.duplexMode == DuplexMode.SHORT_EDGE -> "Short-edge flip (pad)"
+                                    else -> "One-sided"
+                                }
+                                Text(
+                                    text = duplexSub,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = c.inkSubtle
+                                )
+                            }
+                            Switch(
+                                checked = isDuplexOn && duplexSupported,
+                                onCheckedChange = onToggleDuplex,
+                                enabled = duplexSupported,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = c.sheetSurface,
+                                    checkedTrackColor = c.accentPress,
+                                    uncheckedThumbColor = c.sheetSurface,
+                                    uncheckedTrackColor = c.matteWell,
+                                    uncheckedBorderColor = c.hairline
+                                )
+                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = optionsExpanded,
+                            enter = if (isReduced) fadeIn(snap()) else fadeIn(tween(StudioMotion.StandardDurationMs, easing = StudioMotion.EaseOutExpo)) +
+                                expandVertically(tween(StudioMotion.StandardDurationMs, easing = StudioMotion.EaseOutExpo), expandFrom = Alignment.Top),
+                            exit = if (isReduced) fadeOut(snap()) else fadeOut(tween(StudioMotion.QuickDurationMs)) +
+                                shrinkVertically(tween(StudioMotion.StandardDurationMs, easing = StudioMotion.EaseOutExpo), shrinkTowards = Alignment.Top)
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                HorizontalDivider(thickness = 0.5.dp, color = c.hairline.copy(alpha = 0.55f))
+                                PrintOptionsCard(
+                                    options = options,
+                                    docInfo = docInfo,
+                                    selectedPageCount = selectedPageCount,
+                                    currentPageIndex = pageIndex,
+                                    printer = selectedPrinter,
+                                    embedded = true,
+                                    onChange = onOptionsChange
+                                )
+                            }
+                        }
+                    }
+                    }
+
+                    // Bottom Pill CTA + Options button beside CTA (pinned)
+                    val canPrint = selectedPrinter != null && docInfo != null
+                    val ctaLabel = when {
+                        selectedPrinter == null -> "Waiting for a Printer"
+                        docInfo == null -> "Choose a File to Print"
+                        isPrinting -> "Add to Queue"
+                        else -> "Print with ${selectedPrinter.name}"
+                    }
+                    val primaryFg = if (c.isDark) c.paperCanvas else c.sheetSurface
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Button(
+                            onClick = onPrint,
+                            enabled = canPrint,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = c.accentPress,
+                                contentColor = primaryFg,
+                                disabledContainerColor = c.matteWell,
+                                disabledContentColor = c.inkMuted
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(50.dp)
+                                .pressDamp(0.96f, enabled = canPrint)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                StudioIcons.Printer(
+                                    tint = if (canPrint) primaryFg else c.inkMuted,
+                                    size = 18.dp
+                                )
+                                Text(
+                                    text = ctaLabel,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (docInfo != null) {
+                            val optBg by animateColorAsState(
+                                targetValue = if (optionsExpanded) c.accentPressSoft else c.matteWell,
+                                animationSpec = if (isReduced) snap() else tween(StudioMotion.QuickDurationMs),
+                                label = "opt-btn-bg"
+                            )
+                            val optBorder by animateColorAsState(
+                                targetValue = if (optionsExpanded) c.accentPress else c.hairline,
+                                animationSpec = if (isReduced) snap() else tween(StudioMotion.QuickDurationMs),
+                                label = "opt-btn-border"
+                            )
+                            val optTint by animateColorAsState(
+                                targetValue = if (optionsExpanded) c.accentPressInk else c.inkPrimary,
+                                animationSpec = if (isReduced) snap() else tween(StudioMotion.QuickDurationMs),
+                                label = "opt-btn-tint"
+                            )
+                            val optRot by animateFloatAsState(
+                                targetValue = if (optionsExpanded) 90f else 0f,
+                                animationSpec = if (isReduced) snap() else StudioMotion.settleSpring(),
+                                label = "opt-btn-rot"
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = optBg,
+                                border = BorderStroke(1.dp, optBorder),
+                                modifier = Modifier
+                                    .size(50.dp)
+                                    .clip(CircleShape)
+                                    .semantics { contentDescription = if (optionsExpanded) "Collapse options" else "Print options" }
+                                    .bouncyClickable(targetScale = 0.94f, role = Role.Button) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onToggleFullOptions()
+                                    }
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.graphicsLayer { rotationZ = optRot }
+                                ) {
+                                    StudioIcons.Sliders(
+                                        tint = optTint,
+                                        size = 20.dp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    }
+                    }
+                    }
+                    }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun DocumentAllPagesVerticalPreview(
+        docInfo: PageRenderer.DocumentInfo,
+        selectedPageIndices: List<Int>,
+        outputPageCount: Int,
+        options: PrintJobOptions,
+        secondaryIdBackBitmap: Bitmap?,
+        onTapDocument: () -> Unit,
+        modifier: Modifier = Modifier
+    ) {
+        val c = StudioPalette.current
+        val paperAspect = previewAspectRatio(options.paperSize, options.orientation)
+        val neutralOptions = remember(options) {
+            options.copy(brightness = 0, contrast = 0, saturation = 0)
+        }
+        val toneFilter = remember(options.brightness, options.contrast, options.saturation) {
+            buildPreviewColorFilter(options)
+        }
+        val pageBitmaps = remember(docInfo, selectedPageIndices, neutralOptions, secondaryIdBackBitmap) {
+            mutableStateMapOf<Int, Bitmap>()
+        }
+
+        LazyColumn(
+            modifier = modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(StudioSpacing.md),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            contentPadding = PaddingValues(top = 4.dp, bottom = 56.dp)
+        ) {
+            items(outputPageCount, key = { it }) { idx ->
+                val cached = pageBitmaps[idx]
+                val bitmap by produceState<Bitmap?>(
+                    initialValue = cached,
+                    docInfo,
+                    selectedPageIndices,
+                    idx,
+                    neutralOptions,
+                    secondaryIdBackBitmap
+                ) {
+                    if (pageBitmaps[idx] == null && selectedPageIndices.isNotEmpty()) {
+                        val rendered = withContext(Dispatchers.IO) {
+                            runCatching {
+                                PageRenderer.renderComposedPageBitmap(
+                                    info = docInfo,
+                                    selectedPageIndices = selectedPageIndices,
+                                    outputPageIndex = idx,
+                                    options = neutralOptions,
+                                    maxEdgePx = 1400,
+                                    secondaryIdBackBitmap = secondaryIdBackBitmap
+                                )
+                            }.getOrNull()
+                        }
+                        if (rendered != null) {
+                            pageBitmaps[idx] = rendered
+                            value = rendered
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(paperAspect)
+                        .clip(RoundedCornerShape(StudioPalette.ControlRadius))
+                        .background(Color.White)
+                        .border(1.dp, c.hairline, RoundedCornerShape(StudioPalette.ControlRadius))
+                        .bouncyClickable(targetScale = 0.99f, role = Role.Button, onClick = onTapDocument),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val pageBmp = bitmap
+                    if (pageBmp != null) {
+                        Image(
+                            bitmap = pageBmp.asImageBitmap(),
+                            contentDescription = "Page ${idx + 1} of $outputPageCount",
+                            contentScale = ContentScale.Fit,
+                            colorFilter = toneFilter,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        CircularProgressIndicator(
+                            color = c.accentPress,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = c.sheetSurface.copy(alpha = 0.92f),
+                        border = BorderStroke(1.dp, c.hairline),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp)
+                    ) {
+                        Text(
+                            text = "${idx + 1} / $outputPageCount",
+                            style = MaterialTheme.typography.labelSmall.tabular(),
+                            color = c.inkPrimary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun SheetMetaRow(label: String, value: String) {
+        val c = StudioPalette.current
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall,
+                color = c.inkMuted
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodySmall.tabular(),
+                fontWeight = FontWeight.Medium,
+                color = c.inkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+
+    @Composable
+    private fun SheetCircleAction(
+        label: String,
+        active: Boolean,
+        onClick: () -> Unit,
+        activeColorSoft: Color? = null,
+        activeColorInk: Color? = null,
+        activeBorderColor: Color? = null,
+        icon: @Composable (Color) -> Unit
+    ) {
+        val c = StudioPalette.current
+        val isReduced = isReducedMotion()
+        val haptic = LocalHapticFeedback.current
+        val defaultSoft = activeColorSoft ?: c.accentPressSoft
+        val defaultInk = activeColorInk ?: c.accentPressInk
+        val defaultBorder = activeBorderColor ?: c.accentPress.copy(alpha = 0.45f)
+        val bg by animateColorAsState(
+            targetValue = if (active) defaultSoft else c.matteWell,
+            animationSpec = if (isReduced) snap() else tween(StudioMotion.QuickDurationMs),
+            label = "action-bg"
+        )
+        val fg by animateColorAsState(
+            targetValue = if (active) defaultInk else c.inkPrimary,
+            animationSpec = if (isReduced) snap() else tween(StudioMotion.QuickDurationMs),
+            label = "action-fg"
+        )
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .defaultMinSize(minWidth = 56.dp, minHeight = 56.dp)
+                .clip(RoundedCornerShape(StudioPalette.ControlRadius))
+                .bouncyClickable(targetScale = 0.94f, role = Role.Button, onClick = onClick)
+                .padding(horizontal = 4.dp, vertical = 2.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = bg,
+                border = if (active) BorderStroke(1.dp, defaultBorder) else null,
+                modifier = Modifier.size(48.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    icon(fg)
+                }
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                color = fg
+            )
         }
     }
 
@@ -1028,18 +3307,21 @@ class MainActivity : ComponentActivity() {
         modifier: Modifier = Modifier,
         icon: @Composable () -> Unit
     ) {
+        val c = StudioPalette.current
+        val shape = RoundedCornerShape(StudioPalette.ControlRadius)
         Surface(
-            shape = RoundedCornerShape(StudioPalette.ControlRadius),
-            color = StudioPalette.SheetSurface,
-            border = BorderStroke(1.dp, StudioPalette.Hairline),
+            shape = shape,
+            color = c.sheetSurface,
+            border = BorderStroke(1.dp, c.hairline),
             modifier = modifier
-                .clip(RoundedCornerShape(StudioPalette.ControlRadius))
+                .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                .clip(shape)
                 .bouncyClickable(targetScale = 0.96f, role = Role.Button, onClick = onClick)
         ) {
             Row(
                 modifier = Modifier
-                    .defaultMinSize(minHeight = 42.dp)
-                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                    .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                    .padding(horizontal = StudioSpacing.sm, vertical = StudioSpacing.sm),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
             ) {
@@ -1048,11 +3330,42 @@ class MainActivity : ComponentActivity() {
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelMedium,
-                    color = StudioPalette.InkPrimary,
+                    color = c.inkPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
+        }
+    }
+
+    @Composable
+    private fun EmptyPrinterState(
+        isScanning: Boolean,
+        onAddManual: () -> Unit
+    ) {
+        val c = StudioPalette.current
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
+        ) {
+            StudioEmptyState(
+                title = if (isScanning) "Searching Local Network" else "No Printers Detected",
+                message = "Connect phone and printer to the same Wi-Fi network, or add a printer by IP address.",
+                icon = { tint ->
+                    if (isScanning) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = c.accentPress,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    } else {
+                        StudioIcons.Printer(tint = tint, size = 24.dp)
+                    }
+                },
+                actionLabel = "Add Printer Manually",
+                onAction = onAddManual
+            )
         }
     }
 
@@ -1066,115 +3379,117 @@ class MainActivity : ComponentActivity() {
         onSelectPrinter: (DiscoveredPrinter) -> Unit,
         onAddManual: () -> Unit
     ) {
-        Surface(
-            shape = RoundedCornerShape(StudioPalette.CardRadius),
-            color = StudioPalette.SheetSurface,
-            border = BorderStroke(1.dp, StudioPalette.Hairline)
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        val c = StudioPalette.current
+        val isReduced = isReducedMotion()
+        val haptic = LocalHapticFeedback.current
+
+        StudioCard {
+            Column(verticalArrangement = Arrangement.spacedBy(StudioSpacing.md)) {
                 if (selected == null) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            StudioIcons.Printer(tint = StudioPalette.InkMuted, size = 24.dp)
-                            Column {
-                                Text(
-                                    text = if (isScanning) "Searching local network..." else "No printers detected",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = StudioPalette.InkPrimary
-                                )
-                                Text(
-                                    text = "Connect phone and printer to the same Wi-Fi, or add by IP.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = StudioPalette.InkMuted
-                                )
-                            }
-                        }
-                        if (isScanning) {
-                            CircularProgressIndicator(
-                                strokeWidth = 2.dp,
-                                color = StudioPalette.AccentPress,
-                                modifier = Modifier.padding(4.dp).width(20.dp).height(20.dp)
-                            )
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = onAddManual,
-                        shape = RoundedCornerShape(StudioPalette.ControlRadius),
-                        border = BorderStroke(1.dp, StudioPalette.Hairline)
-                    ) {
-                        Text("Add Printer Manually", color = StudioPalette.InkPrimary)
-                    }
+                    EmptyPrinterState(
+                        isScanning = isScanning,
+                        onAddManual = onAddManual
+                    )
                 } else {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
                             .clip(RoundedCornerShape(StudioPalette.ControlRadius))
-                            .bouncyClickable(targetScale = 0.98f, onClick = onToggleExpand),
+                            .bouncyClickable(
+                                enabled = printers.size > 1,
+                                targetScale = 0.985f,
+                                onClick = onToggleExpand
+                            ),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(StudioSpacing.md),
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.weight(1f)
                         ) {
                             Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .background(StudioPalette.AccentPressSoft, RoundedCornerShape(StudioPalette.BadgeRadius))
-                                    .padding(9.dp)
+                                    .size(40.dp)
+                                    .background(c.accentPressSoft, RoundedCornerShape(StudioPalette.BadgeRadius))
                             ) {
-                                StudioIcons.Printer(tint = StudioPalette.AccentPress, size = 20.dp)
+                                StudioIcons.Printer(tint = c.accentPress, size = 20.dp)
                             }
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
                                     text = selected.name,
                                     style = MaterialTheme.typography.titleLarge,
-                                    color = StudioPalette.InkPrimary,
+                                    color = c.inkPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "${selected.host} • ${selected.transport.label} • ${selected.discoverySource}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = StudioPalette.InkMuted
+                                    text = "${selected.host} · ${selected.transport.label} · ${selected.discoverySource}",
+                                    style = MaterialTheme.typography.labelSmall.tabular(),
+                                    color = c.inkMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
                         if (printers.size > 1) {
-                            Text(
-                                text = if (expanded) "Hide (${printers.size})" else "Switch (${printers.size})",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = StudioPalette.AccentPressInk
+                            val chevronRot by animateFloatAsState(
+                                targetValue = if (expanded) 180f else 0f,
+                                animationSpec = if (isReduced) snap() else StudioMotion.settleSpring(),
+                                label = "printer_switcher_chevron"
                             )
+                            Surface(
+                                shape = RoundedCornerShape(StudioPalette.BadgeRadius),
+                                color = c.accentPressSoft,
+                                border = BorderStroke(1.dp, c.accentPress.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .padding(start = StudioSpacing.sm)
+                                    .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                        .padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.xs),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = if (expanded) "Hide (${printers.size})" else "Switch (${printers.size})",
+                                        style = MaterialTheme.typography.labelMedium.tabular(),
+                                        color = c.accentPressInk
+                                    )
+                                    Box(modifier = Modifier.graphicsLayer { rotationZ = chevronRot }) {
+                                        StudioIcons.Chevron(tint = c.accentPressInk, pointRight = false, size = 11.dp)
+                                    }
+                                }
+                            }
                         }
                     }
 
                     val caps = selected.capabilities
                     if (caps != null) {
+                        val (friendlyStatus, statusTone) = when (caps.state.trim().lowercase()) {
+                            "idle" -> "Ready to Print" to StudioBadgeTone.Ready
+                            "processing" -> "Printing" to StudioBadgeTone.Accent
+                            "stopped" -> "Attention Required" to StudioBadgeTone.Alert
+                            else -> caps.state.replaceFirstChar { it.uppercase() } to StudioBadgeTone.Neutral
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            val friendlyStatus = when (caps.state.trim().lowercase()) {
-                                "idle" -> "Ready to Print"
-                                "processing" -> "Printing in Progress"
-                                "stopped" -> "Attention Required"
-                                else -> "Status: ${caps.state}"
-                            }
-                            CapabilityTag(friendlyStatus)
+                            StudioStatusBadge(text = friendlyStatus, tone = statusTone)
                             CapabilityTag(if (caps.duplexSupported) "Two-sided Auto" else "Single-sided")
-                            if (caps.colorSupported) CapabilityTag("Color Supported") else CapabilityTag("B&W Only")
-                            CapabilityTag(if (selected.isUsb) "USB Connected" else "Wi-Fi Connected")
+                            CapabilityTag(if (caps.colorSupported) "Color" else "B&W Only")
+                            CapabilityTag(if (selected.isUsb) "USB OTG" else "Wi-Fi")
+                            if (caps.maxCopies > 1) {
+                                CapabilityTag("Max ${caps.maxCopies} copies")
+                            }
                         }
                         if (caps.inkSupplies.isNotEmpty()) {
                             InkLevelStrip(caps.inkSupplies)
@@ -1183,41 +3498,42 @@ class MainActivity : ComponentActivity() {
 
                     AnimatedVisibility(
                         visible = expanded && printers.size > 1,
-                        enter = fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) +
-                                expandVertically(animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow)),
-                        exit = fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) +
-                               shrinkVertically(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
+                        enter = if (isReduced) fadeIn(snap()) else fadeIn(tweenSpec()) + expandVertically(StudioMotion.settleSpring()),
+                        exit = if (isReduced) fadeOut(snap()) else fadeOut(tweenSpec()) + shrinkVertically(StudioMotion.settleSpring())
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            HorizontalDivider(color = StudioPalette.Hairline)
+                        Column(verticalArrangement = Arrangement.spacedBy(StudioSpacing.sm), modifier = Modifier.fillMaxWidth()) {
+                            HorizontalDivider(color = c.hairline)
+                            StudioSectionLabel(text = "Available Printers")
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 printers.forEach { p ->
                                     val isCurrent = p.id == selected.id
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
                                             .clip(RoundedCornerShape(StudioPalette.ControlRadius))
-                                            .background(if (isCurrent) StudioPalette.MatteWell else Color.Transparent)
+                                            .background(if (isCurrent) c.matteWell else Color.Transparent)
                                             .bouncyClickable(targetScale = 0.97f) { onSelectPrinter(p) }
-                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            .padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.sm),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(p.name, style = MaterialTheme.typography.titleMedium, color = StudioPalette.InkPrimary)
                                             Text(
-                                                "${AddPrintersActivity.formatHostPort(p.host, p.port)} • ${p.transport.label}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = StudioPalette.InkMuted
+                                                text = p.name,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = c.inkPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${AddPrintersActivity.formatHostPort(p.host, p.port)} · ${p.transport.label}",
+                                                style = MaterialTheme.typography.labelSmall.tabular(),
+                                                color = c.inkMuted
                                             )
                                         }
                                         if (isCurrent) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .width(8.dp)
-                                                    .height(8.dp)
-                                                    .background(StudioPalette.ReadyPine, CircleShape)
-                                            )
+                                            StudioStatusBadge(text = "Active", tone = StudioBadgeTone.Ready)
                                         }
                                     }
                                 }
@@ -1229,42 +3545,53 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun <T> tweenSpec() = androidx.compose.animation.core.tween<T>(
+        durationMillis = StudioMotion.StandardDurationMs,
+        easing = StudioMotion.EaseOutExpo
+    )
+
     @Composable
     private fun CapabilityTag(text: String) {
+        val c = StudioPalette.current
         Box(
             modifier = Modifier
-                .background(StudioPalette.PaperCanvas, RoundedCornerShape(StudioPalette.BadgeRadius))
-                .border(1.dp, StudioPalette.Hairline, RoundedCornerShape(StudioPalette.BadgeRadius))
-                .padding(horizontal = 8.dp, vertical = 4.dp)
+                .background(c.paperCanvas, RoundedCornerShape(StudioPalette.BadgeRadius))
+                .border(1.dp, c.hairline, RoundedCornerShape(StudioPalette.BadgeRadius))
+                .padding(horizontal = StudioSpacing.sm, vertical = StudioSpacing.xs)
         ) {
-            Text(text = text, style = MaterialTheme.typography.labelSmall, color = StudioPalette.InkMuted)
+            Text(text = text, style = MaterialTheme.typography.labelSmall.tabular(), color = c.inkMuted)
         }
     }
 
     @Composable
     private fun InkLevelStrip(supplies: List<InkSupply>) {
+        val c = StudioPalette.current
+        val isReduced = isReducedMotion()
+        val haptic = LocalHapticFeedback.current
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(StudioPalette.PaperCanvas, RoundedCornerShape(StudioPalette.ControlRadius))
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .background(c.paperCanvas, RoundedCornerShape(StudioPalette.ControlRadius))
+                .border(1.dp, c.hairline, RoundedCornerShape(StudioPalette.ControlRadius))
+                .padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.sm),
+            horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
         ) {
             supplies.take(6).forEach { ink ->
-                val swatch = ink.colorHex?.let { Color(it) } ?: StudioPalette.InkPrimary
+                val swatch = ink.colorHex?.let { Color(it) } ?: c.inkPrimary
                 val level = ink.levelPercent.coerceIn(0, 100)
                 val pctLabel = if (ink.levelPercent < 0) "--" else "$level%"
+                val isLow = ink.levelPercent in 0..15
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
                         text = ink.name,
                         style = MaterialTheme.typography.labelSmall,
-                        color = StudioPalette.InkMuted,
+                        color = if (isLow) c.alertVenetian else c.inkMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     val animatedFraction by animateFloatAsState(
                         targetValue = if (ink.levelPercent < 0) 0.5f else (level / 100f),
-                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                        animationSpec = if (isReduced) snap() else StudioMotion.settleSpring(),
                         label = "ink-fill"
                     )
                     Box(
@@ -1272,8 +3599,8 @@ class MainActivity : ComponentActivity() {
                             .fillMaxWidth()
                             .height(6.dp)
                             .clip(RoundedCornerShape(3.dp))
-                            .background(StudioPalette.SheetSurface)
-                            .border(0.5.dp, StudioPalette.Hairline, RoundedCornerShape(3.dp))
+                            .background(c.sheetSurface)
+                            .border(0.5.dp, c.hairline, RoundedCornerShape(3.dp))
                     ) {
                         Box(
                             modifier = Modifier
@@ -1284,8 +3611,8 @@ class MainActivity : ComponentActivity() {
                     }
                     Text(
                         text = pctLabel,
-                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                        color = StudioPalette.InkSubtle,
+                        style = MaterialTheme.typography.labelSmall.tabular(),
+                        color = if (isLow) c.alertVenetian else c.inkSubtle,
                         maxLines = 1
                     )
                 }
@@ -1315,6 +3642,7 @@ class MainActivity : ComponentActivity() {
         onClearDocument: () -> Unit,
         onOpenWebDialog: () -> Unit
     ) {
+        val c = StudioPalette.current
         var showZoomInspect by remember { mutableStateOf(false) }
         var dragAccumulator by remember { mutableFloatStateOf(0f) }
 
@@ -1324,17 +3652,10 @@ class MainActivity : ComponentActivity() {
         val isFrontSide = (pageIndex % 2 == 0)
         val sideTitle = if (isFrontSide) "Front Side" else "Back Side"
 
-        Surface(
-            shape = RoundedCornerShape(StudioPalette.CardRadius),
-            color = StudioPalette.SheetSurface,
-            border = BorderStroke(1.dp, StudioPalette.Hairline)
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
+        StudioCard {
+            Column(verticalArrangement = Arrangement.spacedBy(StudioSpacing.md)) {
                 // Header & Action Bar
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(StudioSpacing.sm)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1345,9 +3666,9 @@ class MainActivity : ComponentActivity() {
                                 text = docInfo?.displayName ?: "Document & Preview",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = StudioPalette.InkPrimary,
+                                color = c.inkPrimary,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                modifier = if (docInfo != null) Modifier.basicMarquee() else Modifier
                             )
                             Text(
                                 text = when {
@@ -1356,46 +3677,46 @@ class MainActivity : ComponentActivity() {
                                         val pCount = "${docInfo.pageCount} page${if (docInfo.pageCount != 1) "s" else ""}"
                                         val pSize = options.paperSize.label
                                         val pOrient = options.orientation.label
-                                        val pLayout = if (options.layoutMode != PageLayoutMode.STANDARD) " • ${options.layoutMode.label}" else ""
-                                        "$pCount • $pSize ($pOrient)$pLayout"
+                                        val pLayout = if (options.layoutMode != PageLayoutMode.STANDARD) " · ${options.layoutMode.label}" else ""
+                                        "$pCount · $pSize ($pOrient)$pLayout"
                                     }
                                     else -> "Supports PDF, Office (Word, Excel, PPT), Web Pages & Photos"
                                 },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = StudioPalette.InkMuted
+                                style = MaterialTheme.typography.labelSmall.tabular(),
+                                color = c.inkMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
                         if (docInfo != null) {
-                            Surface(
-                                shape = CircleShape,
-                                color = StudioPalette.PaperCanvas,
-                                border = BorderStroke(1.dp, StudioPalette.Hairline),
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .bouncyClickable(targetScale = 0.92f, role = Role.Button, onClick = onClearDocument)
-                                    .semantics { contentDescription = "Clear selected document" }
+                            Spacer(Modifier.width(StudioSpacing.sm))
+                            StudioIconButton(
+                                onClick = onClearDocument,
+                                contentDescription = "Clear selected document",
+                                containerColor = c.paperCanvas,
+                                borderColor = c.hairline
                             ) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                    StudioIcons.Close(tint = StudioPalette.InkMuted, size = 14.dp)
-                                }
+                                StudioIcons.Close(tint = c.inkMuted, size = 16.dp)
                             }
                         }
                     }
 
                     if (docInfo != null) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             val isImageDoc = docInfo.kind == PageRenderer.SourceKind.IMAGE
                             Surface(
                                 shape = RoundedCornerShape(StudioPalette.ControlRadius),
-                                color = StudioPalette.PaperCanvas,
-                                border = BorderStroke(1.dp, StudioPalette.Hairline),
+                                color = c.paperCanvas,
+                                border = BorderStroke(1.dp, c.hairline),
                                 modifier = Modifier
+                                    .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
                                     .clip(RoundedCornerShape(StudioPalette.ControlRadius))
                                     .bouncyClickable(
                                         targetScale = 0.96f,
@@ -1404,41 +3725,46 @@ class MainActivity : ComponentActivity() {
                                     )
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                        .padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.sm),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     if (isImageDoc) {
-                                        StudioIcons.PhotoFrame(tint = StudioPalette.InkPrimary, size = 14.dp)
+                                        StudioIcons.PhotoFrame(tint = c.inkPrimary, size = 15.dp)
                                     } else {
-                                        StudioIcons.Document(tint = StudioPalette.InkPrimary, size = 14.dp)
+                                        StudioIcons.Folder(tint = c.inkPrimary, size = 15.dp)
                                     }
                                     Text(
                                         text = if (isImageDoc) "Change Photo" else "Change File",
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = StudioPalette.InkPrimary
+                                        color = c.inkPrimary
                                     )
                                 }
                             }
 
                             Surface(
                                 shape = RoundedCornerShape(StudioPalette.ControlRadius),
-                                color = StudioPalette.PaperCanvas,
-                                border = BorderStroke(1.dp, StudioPalette.Hairline),
+                                color = c.paperCanvas,
+                                border = BorderStroke(1.dp, c.hairline),
                                 modifier = Modifier
+                                    .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
                                     .clip(RoundedCornerShape(StudioPalette.ControlRadius))
                                     .bouncyClickable(targetScale = 0.96f, role = Role.Button, onClick = onOpenWebDialog)
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                        .padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.sm),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    StudioIcons.Globe(tint = StudioPalette.InkPrimary, size = 14.dp)
+                                    StudioIcons.Globe(tint = c.inkPrimary, size = 15.dp)
                                     Text(
                                         text = "Web URL",
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = StudioPalette.InkPrimary
+                                        color = c.inkPrimary
                                     )
                                 }
                             }
@@ -1446,25 +3772,28 @@ class MainActivity : ComponentActivity() {
                             val normRot = ((options.rotationDegrees % 360) + 360) % 360
                             Surface(
                                 shape = RoundedCornerShape(StudioPalette.ControlRadius),
-                                color = if (normRot != 0) StudioPalette.AccentPressSoft else StudioPalette.PaperCanvas,
-                                border = BorderStroke(1.dp, if (normRot != 0) StudioPalette.AccentPress.copy(alpha = 0.4f) else StudioPalette.Hairline),
+                                color = if (normRot != 0) c.accentPressSoft else c.paperCanvas,
+                                border = BorderStroke(1.dp, if (normRot != 0) c.accentPress.copy(alpha = 0.45f) else c.hairline),
                                 modifier = Modifier
+                                    .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
                                     .clip(RoundedCornerShape(StudioPalette.ControlRadius))
                                     .bouncyClickable(targetScale = 0.96f, role = Role.Button, onClick = onRotate)
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                        .padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.sm),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     StudioIcons.Rotate(
-                                        tint = if (normRot != 0) StudioPalette.AccentPressInk else StudioPalette.InkPrimary,
-                                        size = 14.dp
+                                        tint = if (normRot != 0) c.accentPressInk else c.inkPrimary,
+                                        size = 15.dp
                                     )
                                     Text(
                                         text = if (normRot != 0) "Rotate $normRot°" else "Rotate",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                        color = if (normRot != 0) StudioPalette.AccentPressInk else StudioPalette.InkPrimary
+                                        style = MaterialTheme.typography.labelMedium.tabular(),
+                                        color = if (normRot != 0) c.accentPressInk else c.inkPrimary
                                     )
                                 }
                             }
@@ -1478,36 +3807,36 @@ class MainActivity : ComponentActivity() {
                     }
                     Surface(
                         shape = RoundedCornerShape(StudioPalette.ControlRadius),
-                        color = StudioPalette.AlertVenetianSoft,
-                        border = BorderStroke(1.dp, StudioPalette.AlertVenetian.copy(alpha = 0.35f)),
+                        color = c.alertVenetianSoft,
+                        border = BorderStroke(1.dp, c.alertVenetian.copy(alpha = 0.35f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                .padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.sm),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
                                 text = err.title,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = StudioPalette.AlertVenetian
+                                color = c.alertVenetian
                             )
                             Text(
                                 text = err.explanation,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = StudioPalette.InkPrimary
+                                color = c.inkPrimary
                             )
                             if (err.actionHint.isNotBlank()) {
                                 Surface(
                                     shape = RoundedCornerShape(StudioPalette.BadgeRadius),
-                                    color = StudioPalette.PaperCanvas,
-                                    border = BorderStroke(1.dp, StudioPalette.Hairline),
+                                    color = c.paperCanvas,
+                                    border = BorderStroke(1.dp, c.hairline),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier.padding(horizontal = StudioSpacing.sm, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
@@ -1515,12 +3844,12 @@ class MainActivity : ComponentActivity() {
                                             text = "What to do:",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = StudioPalette.AccentPressInk
+                                            color = c.accentPressInk
                                         )
                                         Text(
                                             text = err.actionHint,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = StudioPalette.InkPrimary,
+                                            color = c.inkPrimary,
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
@@ -1535,8 +3864,9 @@ class MainActivity : ComponentActivity() {
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(StudioPalette.MatteWell, RoundedCornerShape(StudioPalette.ControlRadius))
-                        .padding(horizontal = 8.dp, vertical = 14.dp)
+                        .background(c.matteWell, RoundedCornerShape(StudioPalette.ControlRadius))
+                        .border(1.dp, c.hairline, RoundedCornerShape(StudioPalette.ControlRadius))
+                        .padding(horizontal = StudioSpacing.sm, vertical = StudioSpacing.md)
                         .pointerInput(pageIndex, outputPageCount) {
                             if (outputPageCount > 1) {
                                 detectHorizontalDragGestures(
@@ -1560,68 +3890,69 @@ class MainActivity : ComponentActivity() {
                     if (docLoading) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.padding(vertical = 26.dp)
+                            verticalArrangement = Arrangement.spacedBy(StudioSpacing.sm),
+                            modifier = Modifier.padding(vertical = StudioSpacing.xl)
                         ) {
-                            CircularProgressIndicator(strokeWidth = 2.dp, color = StudioPalette.AccentPress)
-                            Text("Preparing file...", style = MaterialTheme.typography.labelMedium, color = StudioPalette.InkMuted)
+                            CircularProgressIndicator(strokeWidth = 2.dp, color = c.accentPress)
+                            Text("Preparing file...", style = MaterialTheme.typography.labelMedium, color = c.inkMuted)
                         }
                     } else if (docInfo == null) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
-                            modifier = Modifier.padding(vertical = 24.dp, horizontal = 12.dp)
+                            verticalArrangement = Arrangement.spacedBy(StudioSpacing.md),
+                            modifier = Modifier.padding(vertical = StudioSpacing.lg, horizontal = StudioSpacing.sm)
                         ) {
                             Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .background(StudioPalette.PaperCanvas, CircleShape)
-                                    .border(1.dp, StudioPalette.Hairline, CircleShape)
-                                    .padding(14.dp)
+                                    .size(56.dp)
+                                    .background(c.paperCanvas, CircleShape)
+                                    .border(1.dp, c.hairline, CircleShape)
                             ) {
-                                StudioIcons.Document(tint = StudioPalette.AccentPress, size = 30.dp)
+                                StudioIcons.Document(tint = c.accentPress, size = 28.dp)
                             }
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                verticalArrangement = Arrangement.spacedBy(StudioSpacing.xs)
                             ) {
                                 Text(
                                     text = "Choose Document or Photo",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = StudioPalette.InkPrimary
+                                    color = c.inkPrimary
                                 )
                                 Text(
                                     text = "Select a PDF, Office doc (Word, Excel, PPT), photo, or web page to preview",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = StudioPalette.InkMuted,
+                                    color = c.inkMuted,
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier.widthIn(max = 280.dp)
                                 )
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
                             ) {
                                 PickerButton(
                                     label = "Files",
                                     onClick = onPickAnyFile,
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    StudioIcons.Document(tint = StudioPalette.InkPrimary, size = 18.dp)
+                                    StudioIcons.Folder(tint = c.inkPrimary, size = 18.dp)
                                 }
                                 PickerButton(
                                     label = "Photos",
                                     onClick = onPickPhoto,
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    StudioIcons.PhotoFrame(tint = StudioPalette.InkPrimary, size = 18.dp)
+                                    StudioIcons.PhotoFrame(tint = c.inkPrimary, size = 18.dp)
                                 }
                                 PickerButton(
                                     label = "Web URL",
                                     onClick = onOpenWebDialog,
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    StudioIcons.Globe(tint = StudioPalette.InkPrimary, size = 18.dp)
+                                    StudioIcons.Globe(tint = c.inkPrimary, size = 18.dp)
                                 }
                             }
                         }
@@ -1629,9 +3960,9 @@ class MainActivity : ComponentActivity() {
                         Text(
                             text = "No pages match page range \"${options.pageRangeSpec}\".",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = StudioPalette.AlertVenetian,
+                            color = c.alertVenetian,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(vertical = 22.dp)
+                            modifier = Modifier.padding(vertical = StudioSpacing.xl)
                         )
                     } else {
                         val paperAspect = previewAspectRatio(options.paperSize, options.orientation)
@@ -1661,39 +3992,56 @@ class MainActivity : ComponentActivity() {
                     ) {
                         Surface(
                             shape = RoundedCornerShape(StudioPalette.BadgeRadius),
-                            color = StudioPalette.MatteWell,
-                            border = BorderStroke(1.dp, StudioPalette.Hairline),
+                            color = c.matteWell,
+                            border = BorderStroke(1.dp, c.hairline),
                             modifier = Modifier
+                                .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
                                 .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
-                                .bouncyClickable(targetScale = 0.96f) {
+                                .bouncyClickable(targetScale = 0.96f, role = Role.Button) {
                                     if (previewBitmap != null && !previewBitmap.isRecycled) {
                                         showZoomInspect = true
                                     }
                                 }
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                    .padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.sm),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                StudioIcons.Document(tint = StudioPalette.InkMuted, size = 12.dp)
+                                StudioIcons.Eye(tint = c.inkMuted, size = 14.dp)
                                 Text(
-                                    text = "Tap to Inspect & Zoom",
+                                    text = "Inspect & Zoom",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = StudioPalette.InkPrimary
+                                    color = c.inkPrimary
                                 )
                             }
                         }
 
-                        Text(
-                            text = when {
-                                options.borderless -> "Full Bleed Borderless"
-                                options.fitToPage -> "Safe Margins Active (3.5mm)"
-                                else -> "Fill Printable Area"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = StudioPalette.InkMuted
-                        )
+                        val isMonoPreview = options.colorMode == ColorMode.MONOCHROME
+                        val hasBcsPreview = options.brightness != 0 || options.contrast != 0 || options.saturation != 0
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (isMonoPreview || hasBcsPreview) {
+                                StudioStatusBadge(
+                                    text = if (isMonoPreview) "Mono" else "Tuned",
+                                    tone = StudioBadgeTone.Accent,
+                                    leadingDot = false
+                                )
+                            }
+                            Text(
+                                text = when {
+                                    options.borderless -> "Full Bleed Borderless"
+                                    options.fitToPage -> "Safe Margins (3.5mm)"
+                                    else -> "Fill Printable Area"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = c.inkMuted
+                            )
+                        }
                     }
                 }
 
@@ -1708,16 +4056,18 @@ class MainActivity : ComponentActivity() {
                             onClick = onPrevPage,
                             enabled = pageIndex > 0,
                             shape = RoundedCornerShape(StudioPalette.ControlRadius),
-                            border = BorderStroke(1.dp, StudioPalette.Hairline),
+                            border = BorderStroke(1.dp, c.hairline),
                             colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = StudioPalette.InkPrimary,
-                                disabledContentColor = StudioPalette.InkSubtle
+                                contentColor = c.inkPrimary,
+                                disabledContentColor = c.inkSubtle
                             ),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            modifier = Modifier.pressDamp(0.96f)
+                            contentPadding = PaddingValues(horizontal = StudioSpacing.md, vertical = StudioSpacing.sm),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                .pressDamp(0.96f)
                         ) {
                             StudioIcons.Chevron(
-                                tint = if (pageIndex > 0) StudioPalette.InkPrimary else StudioPalette.InkSubtle,
+                                tint = if (pageIndex > 0) c.inkPrimary else c.inkSubtle,
                                 pointRight = false,
                                 size = 13.dp
                             )
@@ -1733,14 +4083,14 @@ class MainActivity : ComponentActivity() {
                         ) {
                             Text(
                                 text = if (isDuplex) {
-                                    "Sheet $currentSheet of $totalSheets • $sideTitle"
+                                    "Sheet $currentSheet of $totalSheets · $sideTitle"
                                 } else {
                                     val unit = if (options.layoutMode == PageLayoutMode.STANDARD) "Page" else "Sheet"
                                     "$unit ${pageIndex + 1} of $outputPageCount"
                                 },
-                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                style = MaterialTheme.typography.labelMedium.tabular(),
                                 fontWeight = FontWeight.SemiBold,
-                                color = StudioPalette.InkPrimary,
+                                color = c.inkPrimary,
                                 textAlign = TextAlign.Center,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -1748,32 +4098,35 @@ class MainActivity : ComponentActivity() {
                             if (canFlip) {
                                 Surface(
                                     shape = RoundedCornerShape(StudioPalette.BadgeRadius),
-                                    color = StudioPalette.AccentPressSoft,
-                                    border = BorderStroke(1.dp, StudioPalette.AccentPress.copy(alpha = 0.35f)),
+                                    color = c.accentPressSoft,
+                                    border = BorderStroke(1.dp, c.accentPress.copy(alpha = 0.35f)),
                                     modifier = Modifier
-                                        .padding(top = 3.dp)
+                                        .padding(top = StudioSpacing.xs)
+                                        .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
                                         .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
-                                        .bouncyClickable(targetScale = 0.96f, onClick = onFlipSide)
+                                        .bouncyClickable(targetScale = 0.96f, role = Role.Button, onClick = onFlipSide)
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                            .padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.xs),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
-                                        StudioIcons.Rotate(tint = StudioPalette.AccentPressInk, size = 10.dp)
+                                        StudioIcons.Rotate(tint = c.accentPressInk, size = 12.dp)
                                         Text(
                                             text = "Flip to ${if (isFrontSide) "Back" else "Front"}",
                                             style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Medium,
-                                            color = StudioPalette.AccentPressInk
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = c.accentPressInk
                                         )
                                     }
                                 }
                             } else if (isDuplex) {
                                 Text(
                                     text = "Total ${docInfo.pageCount} pages",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = StudioPalette.InkMuted
+                                    style = MaterialTheme.typography.labelSmall.tabular(),
+                                    color = c.inkMuted
                                 )
                             }
                         }
@@ -1782,18 +4135,20 @@ class MainActivity : ComponentActivity() {
                             onClick = onNextPage,
                             enabled = pageIndex < outputPageCount - 1,
                             shape = RoundedCornerShape(StudioPalette.ControlRadius),
-                            border = BorderStroke(1.dp, StudioPalette.Hairline),
+                            border = BorderStroke(1.dp, c.hairline),
                             colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = StudioPalette.InkPrimary,
-                                disabledContentColor = StudioPalette.InkSubtle
+                                contentColor = c.inkPrimary,
+                                disabledContentColor = c.inkSubtle
                             ),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            modifier = Modifier.pressDamp(0.96f)
+                            contentPadding = PaddingValues(horizontal = StudioSpacing.md, vertical = StudioSpacing.sm),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                .pressDamp(0.96f)
                         ) {
                             Text("Next")
                             Spacer(Modifier.width(4.dp))
                             StudioIcons.Chevron(
-                                tint = if (pageIndex < outputPageCount - 1) StudioPalette.InkPrimary else StudioPalette.InkSubtle,
+                                tint = if (pageIndex < outputPageCount - 1) c.inkPrimary else c.inkSubtle,
                                 pointRight = true,
                                 size = 13.dp
                             )
@@ -1819,9 +4174,9 @@ class MainActivity : ComponentActivity() {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(StudioPalette.PaperCanvas, RoundedCornerShape(StudioPalette.ControlRadius))
-                            .border(1.dp, StudioPalette.Hairline, RoundedCornerShape(StudioPalette.ControlRadius))
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .background(c.paperCanvas, RoundedCornerShape(StudioPalette.ControlRadius))
+                            .border(1.dp, c.hairline, RoundedCornerShape(StudioPalette.ControlRadius))
+                            .padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.sm),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1829,29 +4184,29 @@ class MainActivity : ComponentActivity() {
                             Text(
                                 text = "ID Back Side",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = StudioPalette.InkPrimary
+                                color = c.inkPrimary
                             )
                             Text(
                                 text = if (secondaryIdBackBitmap != null) {
-                                    "Back photo attached (${secondaryIdBackBitmap.width}x${secondaryIdBackBitmap.height})"
+                                    "Back photo attached (${secondaryIdBackBitmap.width}×${secondaryIdBackBitmap.height})"
                                 } else {
                                     "Uses page 2 if present, or pick a separate photo"
                                 },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = StudioPalette.InkMuted
+                                style = MaterialTheme.typography.labelSmall.tabular(),
+                                color = c.inkMuted
                             )
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedButton(
-                                onClick = onPickIdBackPhoto,
-                                shape = RoundedCornerShape(StudioPalette.ControlRadius),
-                                border = BorderStroke(1.dp, StudioPalette.Hairline)
-                            ) {
-                                Text("Pick Back Side Photo", color = StudioPalette.InkPrimary)
-                            }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            StudioSecondaryButton(
+                                label = "Back Photo",
+                                onClick = onPickIdBackPhoto
+                            )
                             if (secondaryIdBackBitmap != null) {
-                                TextButton(onClick = onClearIdBackPhoto) {
-                                    Text("Clear", color = StudioPalette.AlertVenetian)
+                                TextButton(
+                                    onClick = onClearIdBackPhoto,
+                                    modifier = Modifier.defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                ) {
+                                    Text("Clear", color = c.alertVenetian)
                                 }
                             }
                         }
@@ -1868,18 +4223,20 @@ class MainActivity : ComponentActivity() {
         modifier: Modifier = Modifier,
         icon: @Composable () -> Unit
     ) {
+        val c = StudioPalette.current
         Surface(
             shape = RoundedCornerShape(StudioPalette.ControlRadius),
-            color = StudioPalette.PaperCanvas,
-            border = BorderStroke(1.dp, StudioPalette.Hairline),
+            color = c.paperCanvas,
+            border = BorderStroke(1.dp, c.hairline),
             modifier = modifier
+                .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
                 .clip(RoundedCornerShape(StudioPalette.ControlRadius))
                 .bouncyClickable(targetScale = 0.96f, role = Role.Button, onClick = onClick)
         ) {
             Row(
                 modifier = Modifier
-                    .defaultMinSize(minHeight = 44.dp)
-                    .padding(vertical = 10.dp, horizontal = 6.dp),
+                    .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                    .padding(vertical = StudioSpacing.sm, horizontal = 6.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1889,12 +4246,31 @@ class MainActivity : ComponentActivity() {
                     text = label,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Medium,
-                    color = StudioPalette.InkPrimary,
+                    color = c.inkPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
         }
+    }
+
+    private fun buildPreviewColorFilter(options: PrintJobOptions): ColorFilter? {
+        val bcs = PageRenderer.buildColorAdjustmentArray(
+            brightness = options.brightness,
+            contrast = options.contrast,
+            saturation = options.saturation
+        )
+        val isMono = options.colorMode == ColorMode.MONOCHROME
+        if (bcs == null && !isMono) return null
+        val matrix = if (isMono) {
+            ColorMatrix().apply {
+                setToSaturation(0f)
+                if (bcs != null) timesAssign(ColorMatrix(bcs))
+            }
+        } else {
+            ColorMatrix(bcs!!)
+        }
+        return ColorFilter.colorMatrix(matrix)
     }
 
     @Composable
@@ -1911,6 +4287,7 @@ class MainActivity : ComponentActivity() {
         modifier: Modifier = Modifier
     ) {
         val density = LocalDensity.current
+        val isReduced = isReducedMotion()
         var displayedPageIndex by remember { mutableIntStateOf(pageIndex) }
         var previousBitmap by remember { mutableStateOf<Bitmap?>(null) }
         var currentBitmap by remember { mutableStateOf<Bitmap?>(previewBitmap) }
@@ -1939,13 +4316,17 @@ class MainActivity : ComponentActivity() {
                 displayedPageIndex = newIdx
 
                 curlAnim.snapTo(0f)
-                curlAnim.animateTo(
-                    targetValue = 1f,
-                    animationSpec = spring(
-                        dampingRatio = 0.82f,
-                        stiffness = 280f
+                if (isReduced) {
+                    curlAnim.snapTo(1f)
+                } else {
+                    curlAnim.animateTo(
+                        targetValue = 1f,
+                        animationSpec = spring(
+                            dampingRatio = 0.82f,
+                            stiffness = 280f
+                        )
                     )
-                )
+                }
                 previousBitmap = null
             }
         }
@@ -2135,7 +4516,7 @@ class MainActivity : ComponentActivity() {
 
                                     // Physical paper backside when turned past 90 degrees
                                     if (rotY < -90f) {
-                                        drawRect(Color(0xFFFCF9F4).copy(alpha = 0.92f))
+                                        drawRect(StudioPalette.Light.sheetSurface.copy(alpha = 0.92f))
                                     }
                                 }
                             }
@@ -2161,31 +4542,35 @@ class MainActivity : ComponentActivity() {
         options: PrintJobOptions,
         modifier: Modifier = Modifier
     ) {
+        val c = StudioPalette.current
         Surface(
             shape = RoundedCornerShape(2.dp),
             color = Color.White,
             shadowElevation = 6.dp,
-            border = BorderStroke(1.dp, StudioPalette.Hairline),
+            border = BorderStroke(1.dp, c.hairline),
             modifier = modifier
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 if (bitmap != null && !bitmap.isRecycled) {
-                    val monoFilter = if (options.colorMode == ColorMode.MONOCHROME) {
-                        ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
-                    } else {
-                        null
+                    val liveColorFilter = remember(
+                        options.colorMode,
+                        options.brightness,
+                        options.contrast,
+                        options.saturation
+                    ) {
+                        buildPreviewColorFilter(options)
                     }
                     Image(
                         bitmap = bitmap.asImageBitmap(),
                         contentDescription = "Sheet ${pageIndex + 1} preview",
                         contentScale = ContentScale.Fit,
-                        colorFilter = monoFilter,
+                        colorFilter = liveColorFilter,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
                     Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                         if (previewLoading) {
-                            CircularProgressIndicator(strokeWidth = 2.dp, color = StudioPalette.AccentPress)
+                            CircularProgressIndicator(strokeWidth = 2.dp, color = c.accentPress)
                         }
                     }
                 }
@@ -2198,7 +4583,7 @@ class MainActivity : ComponentActivity() {
                             .padding(5.dp)
                             .border(
                                 width = 1.dp,
-                                color = StudioPalette.AccentPress.copy(alpha = 0.22f),
+                                color = c.accentPress.copy(alpha = 0.22f),
                                 shape = RoundedCornerShape(1.dp)
                             )
                     )
@@ -2207,7 +4592,7 @@ class MainActivity : ComponentActivity() {
                 if (previewLoading && bitmap != null) {
                     CircularProgressIndicator(
                         strokeWidth = 2.dp,
-                        color = StudioPalette.AccentPress,
+                        color = c.accentPress,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(8.dp)
@@ -2272,18 +4657,19 @@ class MainActivity : ComponentActivity() {
             val totalSheets = (outputPageCount + 1) / 2
             val isFront = (pageIndex % 2 == 0)
 
+            val c = StudioPalette.current
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .dialogEntrance(initialScale = 0.96f, durationMillis = 240)
-                    .background(StudioPalette.MatteWell.copy(alpha = 0.98f))
+                    .background(c.matteWell.copy(alpha = 0.98f))
             ) {
                 // Top Bar
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .padding(horizontal = StudioSpacing.lg, vertical = StudioSpacing.md)
                         .align(Alignment.TopCenter),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
@@ -2292,30 +4678,31 @@ class MainActivity : ComponentActivity() {
                         Text(
                             text = docInfo.displayName,
                             style = MaterialTheme.typography.titleMedium,
-                            color = StudioPalette.InkPrimary,
+                            color = c.inkPrimary,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            modifier = Modifier.basicMarquee()
                         )
                         Text(
                             text = if (isDuplex && outputPageCount > 1) {
-                                "Sheet $currentSheet of $totalSheets • ${if (isFront) "Front Side" else "Back Side"} (Page ${pageIndex + 1})"
+                                "Sheet $currentSheet of $totalSheets · ${if (isFront) "Front Side" else "Back Side"} (Page ${pageIndex + 1})"
                             } else {
-                                "Page ${pageIndex + 1} of $outputPageCount • ${options.paperSize.label} ${options.orientation.label}"
+                                "Page ${pageIndex + 1} of $outputPageCount · ${options.paperSize.label} ${options.orientation.label}"
                             },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = StudioPalette.InkMuted
+                            style = MaterialTheme.typography.labelSmall.tabular(),
+                            color = c.inkMuted
                         )
                     }
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (scaleAnim.value > 1.05f) {
                             Surface(
                                 shape = RoundedCornerShape(StudioPalette.BadgeRadius),
-                                color = StudioPalette.AccentPress,
+                                color = c.accentPress,
                                 modifier = Modifier
+                                    .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
                                     .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
                                     .bouncyClickable(targetScale = 0.95f) {
                                         coroutineScope.launch {
@@ -2346,23 +4733,31 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                             ) {
-                                Text(
-                                    text = "${(scaleAnim.value * 100).roundToInt()}% Reset",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                    color = StudioPalette.SheetSurface,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                        .padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.xs)
+                                ) {
+                                    Text(
+                                        text = "${(scaleAnim.value * 100).roundToInt()}% Reset",
+                                        style = MaterialTheme.typography.labelSmall.tabular(),
+                                        color = if (c.isDark) c.paperCanvas else c.sheetSurface
+                                    )
+                                }
                             }
                         }
 
                         OutlinedButton(
                             onClick = onDismiss,
                             shape = RoundedCornerShape(StudioPalette.ControlRadius),
-                            border = BorderStroke(1.dp, StudioPalette.Hairline),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = StudioPalette.InkPrimary),
-                            modifier = Modifier.pressDamp(0.96f)
+                            border = BorderStroke(1.dp, c.hairline),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = c.inkPrimary),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                .pressDamp(0.96f)
                         ) {
-                            StudioIcons.Close(tint = StudioPalette.InkPrimary, size = 14.dp)
+                            StudioIcons.Close(tint = c.inkPrimary, size = 14.dp)
                             Spacer(Modifier.width(6.dp))
                             Text("Close")
                         }
@@ -2461,7 +4856,7 @@ class MainActivity : ComponentActivity() {
                         shape = RoundedCornerShape(2.dp),
                         color = Color.White,
                         shadowElevation = 14.dp,
-                        border = BorderStroke(1.dp, StudioPalette.Hairline),
+                        border = BorderStroke(1.dp, c.hairline),
                         modifier = Modifier
                             .fillMaxHeight(0.85f)
                             .aspectRatio(paperAspect)
@@ -2474,21 +4869,24 @@ class MainActivity : ComponentActivity() {
                     ) {
                         Box(modifier = Modifier.fillMaxSize()) {
                             if (previewBitmap != null && !previewBitmap.isRecycled) {
-                                val monoFilter = if (options.colorMode == ColorMode.MONOCHROME) {
-                                    ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
-                                } else {
-                                    null
+                                val liveColorFilter = remember(
+                                    options.colorMode,
+                                    options.brightness,
+                                    options.contrast,
+                                    options.saturation
+                                ) {
+                                    buildPreviewColorFilter(options)
                                 }
                                 Image(
                                     bitmap = previewBitmap.asImageBitmap(),
                                     contentDescription = "Page ${pageIndex + 1} zoom preview",
                                     contentScale = ContentScale.Fit,
-                                    colorFilter = monoFilter,
+                                    colorFilter = liveColorFilter,
                                     modifier = Modifier.fillMaxSize()
                                 )
                             } else {
                                 Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                    CircularProgressIndicator(strokeWidth = 2.dp, color = StudioPalette.AccentPress)
+                                    CircularProgressIndicator(strokeWidth = 2.dp, color = c.accentPress)
                                 }
                             }
 
@@ -2499,7 +4897,7 @@ class MainActivity : ComponentActivity() {
                                         .padding(8.dp)
                                         .border(
                                             width = 1.dp,
-                                            color = StudioPalette.AccentPress.copy(alpha = 0.25f),
+                                            color = c.accentPress.copy(alpha = 0.25f),
                                             shape = RoundedCornerShape(1.dp)
                                         )
                                 )
@@ -2512,19 +4910,19 @@ class MainActivity : ComponentActivity() {
                 if (outputPageCount > 1) {
                     val canFlip = canFlipDuplexSheet(pageIndex, outputPageCount, isDuplex)
                     Surface(
-                        shape = RoundedCornerShape(24.dp),
-                        color = StudioPalette.SheetSurface,
+                        shape = RoundedCornerShape(StudioPalette.PillRadius),
+                        color = c.sheetSurface,
                         shadowElevation = 8.dp,
-                        border = BorderStroke(1.dp, StudioPalette.Hairline),
+                        border = BorderStroke(1.dp, c.hairline),
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .navigationBarsPadding()
-                            .padding(bottom = 28.dp, start = 16.dp, end = 16.dp)
+                            .padding(bottom = 28.dp, start = StudioSpacing.lg, end = StudioSpacing.lg)
                             .wrapContentWidth()
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(horizontal = StudioSpacing.sm, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             OutlinedButton(
@@ -2533,17 +4931,19 @@ class MainActivity : ComponentActivity() {
                                 shape = RoundedCornerShape(20.dp),
                                 border = BorderStroke(
                                     1.dp,
-                                    if (pageIndex > 0) StudioPalette.Hairline else StudioPalette.Hairline.copy(alpha = 0.5f)
+                                    if (pageIndex > 0) c.hairline else c.hairline.copy(alpha = 0.5f)
                                 ),
                                 colors = ButtonDefaults.outlinedButtonColors(
-                                    contentColor = StudioPalette.InkPrimary,
-                                    disabledContentColor = StudioPalette.InkSubtle.copy(alpha = 0.6f)
+                                    contentColor = c.inkPrimary,
+                                    disabledContentColor = c.inkSubtle.copy(alpha = 0.6f)
                                 ),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier.pressDamp(0.96f)
+                                contentPadding = PaddingValues(horizontal = StudioSpacing.md, vertical = 6.dp),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                    .pressDamp(0.96f)
                             ) {
                                 StudioIcons.Chevron(
-                                    tint = if (pageIndex > 0) StudioPalette.InkPrimary else StudioPalette.InkSubtle.copy(alpha = 0.6f),
+                                    tint = if (pageIndex > 0) c.inkPrimary else c.inkSubtle.copy(alpha = 0.6f),
                                     pointRight = false,
                                     size = 12.dp
                                 )
@@ -2552,42 +4952,45 @@ class MainActivity : ComponentActivity() {
                             }
 
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = StudioPalette.MatteWell,
+                                shape = RoundedCornerShape(StudioPalette.CardRadius),
+                                color = c.matteWell,
                                 modifier = Modifier.padding(horizontal = 2.dp)
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier.padding(horizontal = StudioSpacing.md, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Text(
                                         text = "${pageIndex + 1} / $outputPageCount",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        style = MaterialTheme.typography.labelMedium.tabular(),
                                         fontWeight = FontWeight.Bold,
-                                        color = StudioPalette.InkPrimary
+                                        color = c.inkPrimary
                                     )
 
                                     if (canFlip) {
                                         Surface(
                                             shape = RoundedCornerShape(StudioPalette.BadgeRadius),
-                                            color = StudioPalette.AccentPressSoft,
-                                            border = BorderStroke(1.dp, StudioPalette.AccentPress.copy(alpha = 0.35f)),
+                                            color = c.accentPressSoft,
+                                            border = BorderStroke(1.dp, c.accentPress.copy(alpha = 0.35f)),
                                             modifier = Modifier
+                                                .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
                                                 .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
                                                 .bouncyClickable(targetScale = 0.96f, onClick = onFlipSide)
                                         ) {
                                             Row(
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                modifier = Modifier
+                                                    .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                                    .padding(horizontal = 10.dp, vertical = 4.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {
-                                                StudioIcons.Rotate(tint = StudioPalette.AccentPressInk, size = 10.dp)
+                                                StudioIcons.Rotate(tint = c.accentPressInk, size = 11.dp)
                                                 Text(
                                                     text = "Flip",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = FontWeight.Medium,
-                                                    color = StudioPalette.AccentPressInk
+                                                    color = c.accentPressInk
                                                 )
                                             }
                                         }
@@ -2601,19 +5004,21 @@ class MainActivity : ComponentActivity() {
                                 shape = RoundedCornerShape(20.dp),
                                 border = BorderStroke(
                                     1.dp,
-                                    if (pageIndex < outputPageCount - 1) StudioPalette.Hairline else StudioPalette.Hairline.copy(alpha = 0.5f)
+                                    if (pageIndex < outputPageCount - 1) c.hairline else c.hairline.copy(alpha = 0.5f)
                                 ),
                                 colors = ButtonDefaults.outlinedButtonColors(
-                                    contentColor = StudioPalette.InkPrimary,
-                                    disabledContentColor = StudioPalette.InkSubtle.copy(alpha = 0.6f)
+                                    contentColor = c.inkPrimary,
+                                    disabledContentColor = c.inkSubtle.copy(alpha = 0.6f)
                                 ),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier.pressDamp(0.96f)
+                                contentPadding = PaddingValues(horizontal = StudioSpacing.md, vertical = 6.dp),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                    .pressDamp(0.96f)
                             ) {
                                 Text("Next")
                                 Spacer(Modifier.width(4.dp))
                                 StudioIcons.Chevron(
-                                    tint = if (pageIndex < outputPageCount - 1) StudioPalette.InkPrimary else StudioPalette.InkSubtle.copy(alpha = 0.6f),
+                                    tint = if (pageIndex < outputPageCount - 1) c.inkPrimary else c.inkSubtle.copy(alpha = 0.6f),
                                     pointRight = true,
                                     size = 12.dp
                                 )
@@ -2635,27 +5040,28 @@ class MainActivity : ComponentActivity() {
     ) {
         var inputUrl by rememberSaveable { mutableStateOf("") }
         val clipboardManager = LocalClipboardManager.current
+        val c = StudioPalette.current
 
         Dialog(
             onDismissRequest = { if (!isLoading) onDismiss() },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
             Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = StudioPalette.SheetSurface,
+                shape = RoundedCornerShape(StudioPalette.SheetRadius),
+                color = c.sheetSurface,
                 shadowElevation = 16.dp,
-                border = BorderStroke(1.dp, StudioPalette.Hairline),
+                border = BorderStroke(1.dp, c.hairline),
                 modifier = Modifier
                     .fillMaxWidth(0.92f)
                     .widthIn(max = 440.dp)
-                    .padding(16.dp)
+                    .padding(StudioSpacing.lg)
                     .dialogEntrance(initialScale = 0.95f, durationMillis = 220)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                        .padding(StudioSpacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(StudioSpacing.lg)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -2664,15 +5070,16 @@ class MainActivity : ComponentActivity() {
                     ) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = StudioPalette.AccentPressSoft,
+                                shape = RoundedCornerShape(StudioPalette.ControlRadius),
+                                color = c.accentPressSoft,
                                 modifier = Modifier.size(36.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                    StudioIcons.Globe(tint = StudioPalette.AccentPressInk, size = 20.dp)
+                                    StudioIcons.Globe(tint = c.accentPressInk, size = 20.dp)
                                 }
                             }
                             Column {
@@ -2680,29 +5087,24 @@ class MainActivity : ComponentActivity() {
                                     text = "Print Web Page",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = StudioPalette.InkPrimary
+                                    color = c.inkPrimary
                                 )
                                 Text(
                                     text = "Convert live URL into printable pages",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = StudioPalette.InkMuted
+                                    color = c.inkMuted
                                 )
                             }
                         }
 
                         if (!isLoading) {
-                            Surface(
-                                shape = CircleShape,
-                                color = StudioPalette.PaperCanvas,
-                                border = BorderStroke(1.dp, StudioPalette.Hairline),
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .bouncyClickable(targetScale = 0.92f, role = Role.Button, onClick = onDismiss)
+                            StudioIconButton(
+                                onClick = onDismiss,
+                                contentDescription = "Close web print dialog",
+                                containerColor = c.paperCanvas,
+                                borderColor = c.hairline
                             ) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                    StudioIcons.Close(tint = StudioPalette.InkMuted, size = 14.dp)
-                                }
+                                StudioIcons.Close(tint = c.inkMuted, size = 15.dp)
                             }
                         }
                     }
@@ -2716,19 +5118,22 @@ class MainActivity : ComponentActivity() {
                         enabled = !isLoading,
                         shape = RoundedCornerShape(StudioPalette.ControlRadius),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = StudioPalette.AccentPress,
-                            unfocusedBorderColor = StudioPalette.Hairline,
-                            focusedLabelColor = StudioPalette.AccentPress,
-                            cursorColor = StudioPalette.AccentPress
+                            focusedBorderColor = c.accentPress,
+                            unfocusedBorderColor = c.hairline,
+                            focusedLabelColor = c.accentPress,
+                            focusedTextColor = c.inkPrimary,
+                            unfocusedTextColor = c.inkPrimary,
+                            cursorColor = c.accentPress
                         ),
                         trailingIcon = {
                             if (!isLoading) {
                                 Surface(
                                     shape = RoundedCornerShape(StudioPalette.BadgeRadius),
-                                    color = StudioPalette.PaperCanvas,
-                                    border = BorderStroke(1.dp, StudioPalette.Hairline),
+                                    color = c.paperCanvas,
+                                    border = BorderStroke(1.dp, c.hairline),
                                     modifier = Modifier
                                         .padding(end = 4.dp)
+                                        .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
                                         .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
                                         .bouncyClickable(targetScale = 0.94f) {
                                             val clipText = clipboardManager.getText()?.text?.trim()
@@ -2737,13 +5142,19 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }
                                 ) {
-                                    Text(
-                                        text = "Paste",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Medium,
-                                        color = StudioPalette.InkPrimary,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                            .padding(horizontal = 12.dp)
+                                    ) {
+                                        Text(
+                                            text = "Paste",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = c.inkPrimary
+                                        )
+                                    }
                                 }
                             }
                         },
@@ -2753,7 +5164,7 @@ class MainActivity : ComponentActivity() {
                     if (isLoading) {
                         Surface(
                             shape = RoundedCornerShape(StudioPalette.ControlRadius),
-                            color = StudioPalette.AccentPressSoft,
+                            color = c.accentPressSoft,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -2763,13 +5174,13 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 CircularProgressIndicator(
                                     strokeWidth = 2.dp,
-                                    color = StudioPalette.AccentPressInk,
+                                    color = c.accentPressInk,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
                                     text = statusText.ifBlank { "Rendering web page..." },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = StudioPalette.AccentPressInk
+                                    color = c.accentPressInk
                                 )
                             }
                         }
@@ -2779,7 +5190,7 @@ class MainActivity : ComponentActivity() {
                         Text(
                             text = errorMessage,
                             style = MaterialTheme.typography.bodySmall,
-                            color = StudioPalette.AlertVenetian
+                            color = c.alertVenetian
                         )
                     }
 
@@ -2787,64 +5198,32 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        OutlinedButton(
+                        StudioSecondaryButton(
+                            label = "Cancel",
                             onClick = onDismiss,
                             enabled = !isLoading,
-                            shape = RoundedCornerShape(StudioPalette.ControlRadius),
-                            border = BorderStroke(1.dp, StudioPalette.Hairline),
-                            modifier = Modifier
-                                .weight(1f)
-                                .pressDamp(0.96f)
-                        ) {
-                            Text("Cancel", color = StudioPalette.InkMuted)
-                        }
-
-                        Button(
+                            modifier = Modifier.weight(1f)
+                        )
+                        StudioPrimaryButton(
+                            label = "Preview & Print",
                             onClick = {
                                 val url = inputUrl.trim()
                                 if (url.isNotBlank()) onConvertUrl(url)
                             },
                             enabled = !isLoading && inputUrl.trim().isNotBlank(),
-                            shape = RoundedCornerShape(StudioPalette.ControlRadius),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = StudioPalette.AccentPress,
-                                contentColor = StudioPalette.AccentPressInk,
-                                disabledContainerColor = StudioPalette.MatteWell,
-                                disabledContentColor = StudioPalette.InkSubtle
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .pressDamp(0.96f)
-                        ) {
-                            Text("Preview & Print")
-                        }
+                            loading = isLoading,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
             }
         }
     }
 
-        private enum class ScalingMode(val label: String) {
+    private enum class ScalingMode(val label: String) {
         FIT("Fit Margins"),
         FILL("Fill Page"),
         BORDERLESS("Borderless")
-    }
-
-    @Composable
-    private fun <T> MobbinSegmentedControl(
-        items: List<T>,
-        selectedItem: T,
-        onSelect: (T) -> Unit,
-        modifier: Modifier = Modifier,
-        labelProvider: (T) -> String = { it.toString() }
-    ) {
-        StudioSegmentedControl(
-            items = items,
-            selectedItem = selectedItem,
-            onSelect = onSelect,
-            modifier = modifier,
-            labelProvider = labelProvider
-        )
     }
 
     @Composable
@@ -2854,8 +5233,12 @@ class MainActivity : ComponentActivity() {
         selectedPageCount: Int,
         currentPageIndex: Int,
         printer: DiscoveredPrinter?,
+        embedded: Boolean = false,
         onChange: (PrintJobOptions) -> Unit
     ) {
+        val c = StudioPalette.current
+        val isReduced = isReducedMotion()
+        val haptic = LocalHapticFeedback.current
         val hasAdjustments = options.brightness != 0 || options.contrast != 0 || options.saturation != 0
         val hasCustomMoreOptions = (options.paperSize != PaperSize.LETTER && options.paperSize != PaperSize.A4) ||
             options.borderless ||
@@ -2867,57 +5250,52 @@ class MainActivity : ComponentActivity() {
             hasAdjustments
         var moreOptionsExpanded by rememberSaveable { mutableStateOf(hasCustomMoreOptions) }
 
-        Surface(
-            shape = RoundedCornerShape(StudioPalette.CardRadius),
-            color = StudioPalette.SheetSurface,
-            border = BorderStroke(1.dp, StudioPalette.Hairline)
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                // Copies Stepper
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val maxCopies = minOf(99, printer?.capabilities?.maxCopies ?: 99).coerceAtLeast(1)
-                    Text("Print Setup", style = MaterialTheme.typography.titleMedium, color = StudioPalette.InkPrimary)
+        val content: @Composable () -> Unit = {
+            Column(verticalArrangement = Arrangement.spacedBy(StudioSpacing.lg)) {
+                if (!embedded) {
+                    // Copies Stepper (shown only when PrintOptionsCard is standalone)
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Copies", style = MaterialTheme.typography.labelMedium, color = StudioPalette.InkMuted)
-                        StepperButton(
-                            description = "Decrease copies",
-                            enabled = options.copies > 1,
-                            onClick = {
-                                if (options.copies > 1) onChange(options.copy(copies = options.copies - 1))
-                            }
+                        val maxCopies = minOf(99, printer?.capabilities?.maxCopies ?: 99).coerceAtLeast(1)
+                        Text("Print Setup", style = MaterialTheme.typography.titleMedium, color = c.inkPrimary)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
                         ) {
-                            StudioIcons.Minus(
-                                tint = if (options.copies > 1) StudioPalette.InkPrimary else StudioPalette.InkSubtle,
-                                size = 14.dp
-                            )
-                        }
-                        Text(
-                            text = options.copies.toString(),
-                            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                            color = StudioPalette.InkPrimary,
-                            modifier = Modifier.padding(horizontal = 4.dp)
-                        )
-                        StepperButton(
-                            description = "Increase copies",
-                            enabled = options.copies < maxCopies,
-                            onClick = {
-                                if (options.copies < maxCopies) onChange(options.copy(copies = options.copies + 1))
+                            Text("Copies", style = MaterialTheme.typography.labelMedium, color = c.inkMuted)
+                            StepperButton(
+                                description = "Decrease copies",
+                                enabled = options.copies > 1,
+                                onClick = {
+                                    if (options.copies > 1) onChange(options.copy(copies = options.copies - 1))
+                                }
+                            ) {
+                                StudioIcons.Minus(
+                                    tint = if (options.copies > 1) c.inkPrimary else c.inkSubtle,
+                                    size = 15.dp
+                                )
                             }
-                        ) {
-                            StudioIcons.Plus(
-                                tint = if (options.copies < maxCopies) StudioPalette.InkPrimary else StudioPalette.InkSubtle,
-                                size = 14.dp
+                            Text(
+                                text = options.copies.toString(),
+                                style = MaterialTheme.typography.titleMedium.tabular(),
+                                color = c.inkPrimary,
+                                modifier = Modifier.padding(horizontal = StudioSpacing.xs)
                             )
+                            StepperButton(
+                                description = "Increase copies",
+                                enabled = options.copies < maxCopies,
+                                onClick = {
+                                    if (options.copies < maxCopies) onChange(options.copy(copies = options.copies + 1))
+                                }
+                            ) {
+                                StudioIcons.Plus(
+                                    tint = if (options.copies < maxCopies) c.inkPrimary else c.inkSubtle,
+                                    size = 15.dp
+                                )
+                            }
                         }
                     }
                 }
@@ -2931,13 +5309,13 @@ class MainActivity : ComponentActivity() {
                 val isCustom = !isAll && !isCurrentOnly
                 var showCustomInput by rememberSaveable(docInfo) { mutableStateOf(isCustom) }
 
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(StudioSpacing.sm)) {
                     OptionStripLabel("Pages")
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
                     ) {
                         val allLabel = when {
                             !hasDoc -> "All Pages"
@@ -2999,22 +5377,25 @@ class MainActivity : ComponentActivity() {
                             },
                             trailingIcon = {
                                 if (options.pageRangeSpec.isNotBlank()) {
-                                    TextButton(onClick = {
-                                        onChange(options.copy(pageRangeSpec = ""))
-                                        showCustomInput = false
-                                    }) {
-                                        Text("Reset", color = StudioPalette.AccentPressInk, style = MaterialTheme.typography.labelSmall)
+                                    TextButton(
+                                        onClick = {
+                                            onChange(options.copy(pageRangeSpec = ""))
+                                            showCustomInput = false
+                                        },
+                                        modifier = Modifier.defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                    ) {
+                                        Text("Reset", color = c.accentPressInk, style = MaterialTheme.typography.labelSmall)
                                     }
                                 }
                             },
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = StudioPalette.AccentPress,
-                                unfocusedBorderColor = StudioPalette.Hairline,
-                                errorBorderColor = StudioPalette.AlertVenetian,
-                                focusedTextColor = StudioPalette.InkPrimary,
-                                unfocusedTextColor = StudioPalette.InkPrimary
+                                focusedBorderColor = c.accentPress,
+                                unfocusedBorderColor = c.hairline,
+                                errorBorderColor = c.alertVenetian,
+                                focusedTextColor = c.inkPrimary,
+                                unfocusedTextColor = c.inkPrimary
                             ),
-                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                            modifier = Modifier.fillMaxWidth().padding(top = StudioSpacing.xs)
                         )
                     }
                 }
@@ -3026,7 +5407,7 @@ class MainActivity : ComponentActivity() {
                 } else {
                     ColorMode.entries
                 }
-                MobbinSegmentedControl(
+                StudioSegmentedControl(
                     items = colorChoices,
                     selectedItem = options.colorMode,
                     onSelect = { onChange(options.copy(colorMode = it)) },
@@ -3040,7 +5421,7 @@ class MainActivity : ComponentActivity() {
                 } else {
                     DuplexMode.entries
                 }
-                MobbinSegmentedControl(
+                StudioSegmentedControl(
                     items = duplexChoices,
                     selectedItem = options.duplexMode,
                     onSelect = { onChange(options.copy(duplexMode = it)) },
@@ -3050,13 +5431,13 @@ class MainActivity : ComponentActivity() {
                     Text(
                         text = "${printer.name} supports single-sided printing only (no auto-duplex hardware).",
                         style = MaterialTheme.typography.labelSmall,
-                        color = StudioPalette.InkMuted
+                        color = c.inkMuted
                     )
                 } else if ((docInfo?.pageCount ?: 0) == 1) {
                     Text(
                         text = "Document has 1 page (two-sided printing applies to multi-page documents).",
                         style = MaterialTheme.typography.labelSmall,
-                        color = StudioPalette.InkMuted
+                        color = c.inkMuted
                     )
                 }
 
@@ -3066,7 +5447,7 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
                 ) {
                     PageLayoutMode.entries.forEach { mode ->
                         OptionChip(
@@ -3077,41 +5458,36 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                HorizontalDivider(color = StudioPalette.Hairline)
+                HorizontalDivider(color = c.hairline)
 
-                // 4. More Options Collapsible Header
+                // 4. More Options Collapsible Header (Progressive Disclosure)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
                         .clip(RoundedCornerShape(StudioPalette.ControlRadius))
                         .bouncyClickable(targetScale = 0.98f) { moreOptionsExpanded = !moreOptionsExpanded }
-                        .padding(vertical = 4.dp),
+                        .padding(vertical = StudioSpacing.xs),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
                         ) {
                             Text(
                                 text = "More Options",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = StudioPalette.InkPrimary
+                                color = c.inkPrimary
                             )
                             if (hasCustomMoreOptions) {
-                                Surface(
-                                    shape = RoundedCornerShape(StudioPalette.BadgeRadius),
-                                    color = StudioPalette.AccentPressSoft
-                                ) {
-                                    Text(
-                                        text = "Customized",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = StudioPalette.AccentPressInk,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                }
+                                StudioStatusBadge(
+                                    text = "Customized",
+                                    tone = StudioBadgeTone.Accent,
+                                    leadingDot = false
+                                )
                             }
                         }
                         val scalingSummary = when {
@@ -3120,9 +5496,9 @@ class MainActivity : ComponentActivity() {
                             else -> "Fill Sheet"
                         }
                         Text(
-                            text = "${options.paperSize.label} • ${options.mediaType.label} • $scalingSummary • ${options.quality.label}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = StudioPalette.InkMuted
+                            text = "${options.paperSize.label} · ${options.mediaType.label} · $scalingSummary · ${options.quality.label}",
+                            style = MaterialTheme.typography.labelSmall.tabular(),
+                            color = c.inkMuted
                         )
                     }
                     Row(
@@ -3133,42 +5509,40 @@ class MainActivity : ComponentActivity() {
                             text = if (moreOptionsExpanded) "Hide" else "Show",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Medium,
-                            color = StudioPalette.AccentPressInk
+                            color = c.accentPressInk
                         )
                         val rotationAngle by animateFloatAsState(
                             targetValue = if (moreOptionsExpanded) 180f else 0f,
-                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                            animationSpec = if (isReduced) snap() else StudioMotion.settleSpring(),
                             label = "more_options_chevron"
                         )
                         Box(modifier = Modifier.graphicsLayer { rotationZ = rotationAngle }) {
-                            StudioIcons.Chevron(tint = StudioPalette.AccentPressInk, pointRight = false, size = 12.dp)
+                            StudioIcons.Chevron(tint = c.accentPressInk, pointRight = false, size = 12.dp)
                         }
                     }
                 }
 
                 AnimatedVisibility(
                     visible = moreOptionsExpanded,
-                    enter = fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) +
-                            expandVertically(animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow)),
-                    exit = fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) +
-                           shrinkVertically(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
+                    enter = if (isReduced) fadeIn(snap()) else fadeIn(tweenSpec()) + expandVertically(StudioMotion.settleSpring()),
+                    exit = if (isReduced) fadeOut(snap()) else fadeOut(tweenSpec()) + shrinkVertically(StudioMotion.settleSpring())
                 ) {
                     Column(
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(StudioSpacing.lg),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         // Section 1: Paper & Tray
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(StudioSpacing.md)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
                             ) {
-                                StudioIcons.Document(tint = StudioPalette.AccentPressInk, size = 16.dp)
+                                StudioIcons.Document(tint = c.accentPressInk, size = 16.dp)
                                 Text(
                                     text = "Paper & Tray",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = StudioPalette.InkPrimary
+                                    color = c.inkPrimary
                                 )
                             }
 
@@ -3178,7 +5552,7 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
                             ) {
                                 PaperSize.entries.forEach { size ->
                                     OptionChip(
@@ -3216,7 +5590,7 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
                             ) {
                                 MediaType.entries.forEach { media ->
                                     OptionChip(
@@ -3246,7 +5620,7 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
                             ) {
                                 PaperSource.entries.forEach { tray ->
                                     OptionChip(
@@ -3258,25 +5632,25 @@ class MainActivity : ComponentActivity() {
                             }
                         }
 
-                        HorizontalDivider(color = StudioPalette.Hairline.copy(alpha = 0.5f))
+                        HorizontalDivider(color = c.hairline.copy(alpha = 0.5f))
 
                         // Section 2: Orientation & Margins
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(StudioSpacing.md)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
                             ) {
-                                StudioIcons.Rotate(tint = StudioPalette.AccentPressInk, size = 16.dp)
+                                StudioIcons.Rotate(tint = c.accentPressInk, size = 16.dp)
                                 Text(
                                     text = "Orientation & Margins",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = StudioPalette.InkPrimary
+                                    color = c.inkPrimary
                                 )
                             }
 
                             OptionStripLabel("Orientation")
-                            MobbinSegmentedControl(
+                            StudioSegmentedControl(
                                 items = PageOrientation.entries,
                                 selectedItem = options.orientation,
                                 onSelect = { onChange(options.copy(orientation = it)) },
@@ -3289,7 +5663,7 @@ class MainActivity : ComponentActivity() {
                                 options.fitToPage -> ScalingMode.FIT
                                 else -> ScalingMode.FILL
                             }
-                            MobbinSegmentedControl(
+                            StudioSegmentedControl(
                                 items = ScalingMode.entries,
                                 selectedItem = currentScaling,
                                 onSelect = { mode ->
@@ -3309,15 +5683,15 @@ class MainActivity : ComponentActivity() {
                                     else -> "Fill sheet active: Stretches to fill page boundaries (outer 3mm margin may be cropped on standard paper)."
                                 },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = StudioPalette.InkMuted,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                color = c.inkMuted,
+                                modifier = Modifier.padding(horizontal = StudioSpacing.xs, vertical = 2.dp)
                             )
                         }
 
-                        HorizontalDivider(color = StudioPalette.Hairline.copy(alpha = 0.5f))
+                        HorizontalDivider(color = c.hairline.copy(alpha = 0.5f))
 
                         // Section 3: Print Quality & Color Tuning
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(StudioSpacing.md)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -3325,37 +5699,40 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
                                 ) {
-                                    StudioIcons.Printer(tint = StudioPalette.AccentPressInk, size = 16.dp)
+                                    StudioIcons.Printer(tint = c.accentPressInk, size = 16.dp)
                                     Text(
                                         text = "Print Quality & Color Tuning",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = StudioPalette.InkPrimary
+                                        color = c.inkPrimary
                                     )
                                 }
 
                                 if (hasAdjustments) {
                                     Surface(
                                         shape = RoundedCornerShape(StudioPalette.BadgeRadius),
-                                        color = StudioPalette.PaperCanvas,
-                                        border = BorderStroke(1.dp, StudioPalette.Hairline),
+                                        color = c.paperCanvas,
+                                        border = BorderStroke(1.dp, c.hairline),
                                         modifier = Modifier
+                                            .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
                                             .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
                                             .bouncyClickable(targetScale = 0.94f) {
                                                 onChange(options.copy(brightness = 0, contrast = 0, saturation = 0))
                                             }
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            modifier = Modifier
+                                                .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                                .padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.xs),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            StudioIcons.Reset(tint = StudioPalette.AccentPressInk, size = 10.dp)
+                                            StudioIcons.Reset(tint = c.accentPressInk, size = 12.dp)
                                             Text(
                                                 text = "Reset Sliders",
-                                                color = StudioPalette.AccentPressInk,
+                                                color = c.accentPressInk,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Medium
                                             )
@@ -3369,7 +5746,7 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
                             ) {
                                 PrintQuality.entries.forEach { q ->
                                     OptionChip(
@@ -3387,11 +5764,11 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
 
-                            // Image Adjustments
+                            // Image Adjustments (live ColorMatrix preview)
                             OptionStripLabel("Image Adjustments")
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                verticalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
                             ) {
                                 AdjustmentSliderRow(
                                     label = "Brightness",
@@ -3414,6 +5791,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        if (embedded) {
+            content()
+        } else {
+            StudioCard { content() }
+        }
     }
 
     @Composable
@@ -3422,17 +5804,18 @@ class MainActivity : ComponentActivity() {
         value: Int,
         onValueChange: (Int) -> Unit
     ) {
+        val c = StudioPalette.current
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(label, style = MaterialTheme.typography.labelMedium, color = StudioPalette.InkPrimary)
+                Text(label, style = MaterialTheme.typography.labelMedium, color = c.inkPrimary)
                 Text(
                     text = formatSignedInt(value),
-                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                    color = if (value == 0) StudioPalette.InkMuted else StudioPalette.AccentPressInk
+                    style = MaterialTheme.typography.labelSmall.tabular(),
+                    color = if (value == 0) c.inkMuted else c.accentPressInk
                 )
             }
             Slider(
@@ -3444,9 +5827,9 @@ class MainActivity : ComponentActivity() {
                 valueRange = -50f..50f,
                 steps = 19,
                 colors = SliderDefaults.colors(
-                    thumbColor = StudioPalette.AccentPress,
-                    activeTrackColor = StudioPalette.AccentPress,
-                    inactiveTrackColor = StudioPalette.Hairline
+                    thumbColor = c.accentPress,
+                    activeTrackColor = c.accentPress,
+                    inactiveTrackColor = c.hairline
                 )
             )
         }
@@ -3457,7 +5840,7 @@ class MainActivity : ComponentActivity() {
         Text(
             text = text,
             style = MaterialTheme.typography.labelMedium,
-            color = StudioPalette.InkMuted
+            color = StudioPalette.current.inkMuted
         )
     }
 
@@ -3468,19 +5851,20 @@ class MainActivity : ComponentActivity() {
         onClick: () -> Unit,
         icon: @Composable () -> Unit
     ) {
+        val c = StudioPalette.current
         Surface(
             shape = RoundedCornerShape(StudioPalette.BadgeRadius),
-            color = if (enabled) StudioPalette.PaperCanvas else StudioPalette.MatteWell,
-            border = BorderStroke(1.dp, StudioPalette.Hairline),
+            color = if (enabled) c.paperCanvas else c.matteWell,
+            border = BorderStroke(1.dp, c.hairline),
             modifier = Modifier
+                .size(StudioSpacing.MinTouchTarget)
                 .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
                 .semantics { contentDescription = description }
                 .bouncyClickable(enabled = enabled, targetScale = 0.92f, role = Role.Button, onClick = onClick)
         ) {
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(width = 40.dp, height = 38.dp)
+                modifier = Modifier.fillMaxSize()
             ) {
                 icon()
             }
@@ -3498,41 +5882,97 @@ class MainActivity : ComponentActivity() {
         docInfo: PageRenderer.DocumentInfo?,
         jobState: JobState,
         isPrinting: Boolean,
+        queuedCount: Int,
+        hasQueueHistory: Boolean,
+        activeJobTitle: String?,
         showPrimaryPrintButton: Boolean = true,
+        applyNavPadding: Boolean = true,
         onPrint: () -> Unit,
         onCancel: () -> Unit,
+        onRetry: () -> Unit,
+        onOpenQueue: () -> Unit,
         onDismissStatus: () -> Unit
     ) {
+        val c = StudioPalette.current
+        val isReduced = isReducedMotion()
+        val haptic = LocalHapticFeedback.current
+        val primaryFg = if (c.isDark) c.paperCanvas else c.sheetSurface
+
         Surface(
-            color = StudioPalette.SheetSurface,
-            border = BorderStroke(1.dp, StudioPalette.Hairline)
+            color = c.sheetSurface,
+            border = BorderStroke(1.dp, c.hairline)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                    .then(if (applyNavPadding) Modifier.navigationBarsPadding() else Modifier)
+                    .padding(horizontal = StudioSpacing.lg, vertical = StudioSpacing.md),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 AnimatedVisibility(
                     visible = jobState != JobState.Idle,
-                    enter = fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) +
-                            expandVertically(animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow)),
-                    exit = fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) +
-                           shrinkVertically(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
+                    enter = if (isReduced) fadeIn(snap()) else fadeIn(tweenSpec()) + expandVertically(StudioMotion.settleSpring()),
+                    exit = if (isReduced) fadeOut(snap()) else fadeOut(tweenSpec()) + shrinkVertically(StudioMotion.settleSpring())
                 ) {
-                    JobProgressConsole(jobState = jobState, onDismiss = onDismissStatus)
+                    JobProgressConsole(
+                        jobState = jobState,
+                        activeJobTitle = activeJobTitle,
+                        queuedCount = queuedCount,
+                        hasQueueHistory = hasQueueHistory,
+                        onOpenQueue = onOpenQueue,
+                        onRetry = onRetry,
+                        onDismiss = onDismissStatus
+                    )
                 }
 
                 if (isPrinting) {
-                    OutlinedButton(
-                        onClick = onCancel,
-                        shape = RoundedCornerShape(StudioPalette.ControlRadius),
-                        border = BorderStroke(1.dp, StudioPalette.AlertVenetian),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .pressDamp(0.96f)
-                    ) {
-                        Text("Cancel Print Job", color = StudioPalette.AlertVenetian)
+                    if (showPrimaryPrintButton && printer != null && docInfo != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = onPrint,
+                                shape = RoundedCornerShape(StudioPalette.ControlRadius),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = c.accentPress,
+                                    contentColor = primaryFg
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .pressDamp(0.96f)
+                            ) {
+                                Text(
+                                    text = "Add to Queue",
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onCancel,
+                                shape = RoundedCornerShape(StudioPalette.ControlRadius),
+                                border = BorderStroke(1.dp, c.alertVenetian),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .pressDamp(0.96f)
+                            ) {
+                                Text("Cancel", color = c.alertVenetian, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = onCancel,
+                            shape = RoundedCornerShape(StudioPalette.ControlRadius),
+                            border = BorderStroke(1.dp, c.alertVenetian),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .pressDamp(0.96f)
+                        ) {
+                            Text("Cancel Print Job", color = c.alertVenetian, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 } else if (showPrimaryPrintButton) {
                     Button(
@@ -3540,9 +5980,10 @@ class MainActivity : ComponentActivity() {
                         enabled = printer != null && docInfo != null,
                         shape = RoundedCornerShape(StudioPalette.ControlRadius),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = StudioPalette.AccentPress,
-                            disabledContainerColor = StudioPalette.Hairline,
-                            disabledContentColor = StudioPalette.InkMuted
+                            containerColor = c.accentPress,
+                            contentColor = primaryFg,
+                            disabledContainerColor = c.matteWell,
+                            disabledContentColor = c.inkMuted
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -3556,8 +5997,11 @@ class MainActivity : ComponentActivity() {
                                 else -> "Print with ${printer.name}"
                             },
                             transitionSpec = {
-                                fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) togetherWith
-                                fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
+                                if (isReduced) {
+                                    fadeIn(snap()) togetherWith fadeOut(snap())
+                                } else {
+                                    fadeIn(tweenSpec()) togetherWith fadeOut(tweenSpec())
+                                }
                             },
                             label = "cta-label"
                         ) { text ->
@@ -3575,7 +6019,16 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun JobProgressConsole(jobState: JobState, onDismiss: () -> Unit) {
+    private fun JobProgressConsole(
+        jobState: JobState,
+        activeJobTitle: String?,
+        queuedCount: Int,
+        hasQueueHistory: Boolean,
+        onOpenQueue: () -> Unit,
+        onRetry: () -> Unit,
+        onDismiss: () -> Unit
+    ) {
+        val c = StudioPalette.current
         val activeStage = when (jobState) {
             JobState.Idle -> 0
             is JobState.Preparing -> 1
@@ -3587,18 +6040,30 @@ class MainActivity : ComponentActivity() {
         val isError = jobState is JobState.Failed
         val isDone = jobState is JobState.Completed
         val boxBg = when {
-            isError -> StudioPalette.AlertVenetianSoft
-            isDone -> StudioPalette.ReadyPineSoft
-            else -> StudioPalette.PaperCanvas
+            isError -> c.alertVenetianSoft
+            isDone -> c.readyPineSoft
+            else -> c.paperCanvas
         }
+
+        val reduceMotion = isReducedMotion()
+        val targetProgress = computeUnifiedJobProgress(jobState)
+        val animatedProgress by animateFloatAsState(
+            targetValue = targetProgress ?: 0f,
+            animationSpec = if (reduceMotion) {
+                snap()
+            } else {
+                spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow)
+            },
+            label = "unified-job-progress"
+        )
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(boxBg, RoundedCornerShape(StudioPalette.ControlRadius))
-                .border(1.dp, StudioPalette.Hairline, RoundedCornerShape(StudioPalette.ControlRadius))
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .border(1.dp, c.hairline, RoundedCornerShape(StudioPalette.ControlRadius))
+                .padding(horizontal = StudioSpacing.md, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
         ) {
             if (activeStage in 1..4) {
                 Row(
@@ -3614,295 +6079,242 @@ class MainActivity : ComponentActivity() {
 
             when (jobState) {
                 JobState.Idle -> {}
-                is JobState.Preparing -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                CircularProgressIndicator(
-                                    strokeWidth = 2.dp,
-                                    color = StudioPalette.AccentPress,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "Step 1 of 3: Preparing & Connecting",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = StudioPalette.AccentPressInk
-                                )
-                            }
-                            Text(
-                                text = "Preparing",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = StudioPalette.InkMuted
-                            )
-                        }
-                        Text(
-                            text = jobState.detail.ifBlank { "Rendering document into print raster and verifying connection..." },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = StudioPalette.InkPrimary
-                        )
-                        LinearProgressIndicator(
-                            color = StudioPalette.AccentPress,
-                            trackColor = StudioPalette.MatteWell,
-                            strokeCap = StrokeCap.Round,
-                            modifier = Modifier.fillMaxWidth().height(7.dp)
-                        )
-                        Text(
-                            text = "Converting PDF pages into printer bitmap data. Keep app open.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = StudioPalette.InkMuted
-                        )
-                    }
-                }
-                is JobState.Sending -> {
-                    val safeProgress = if (jobState.progress.isNaN()) 0f else jobState.progress.coerceIn(0f, 1f)
-                    val animatedProgress by animateFloatAsState(
-                        targetValue = safeProgress,
-                        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow),
-                        label = "sending-progress"
-                    )
-                    val pct = (animatedProgress * 100).toInt()
-                    val sizeNote = when {
-                        jobState.totalBytes > 0L -> "${formatBytes(jobState.bytesSent)} of ${formatBytes(jobState.totalBytes)}"
-                        jobState.bytesSent > 0L -> formatBytes(jobState.bytesSent)
-                        else -> "Streaming"
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                CircularProgressIndicator(
-                                    strokeWidth = 2.dp,
-                                    color = StudioPalette.AccentPress,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "Step 2 of 3: Sending to Printer",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = StudioPalette.AccentPressInk
-                                )
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(StudioPalette.BadgeRadius),
-                                color = StudioPalette.AccentPressSoft,
-                                border = BorderStroke(1.dp, StudioPalette.AccentPress.copy(alpha = 0.35f))
-                            ) {
-                                Text(
-                                    text = "$pct%",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                    fontWeight = FontWeight.Bold,
-                                    color = StudioPalette.AccentPressInk,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Page ${jobState.page} of ${jobState.totalPages} • ${jobState.transportLabel}",
-                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                fontWeight = FontWeight.Medium,
-                                color = StudioPalette.InkPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = sizeNote,
-                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                color = StudioPalette.InkMuted
-                            )
-                        }
-                        LinearProgressIndicator(
-                            progress = { animatedProgress },
-                            color = StudioPalette.AccentPress,
-                            trackColor = StudioPalette.MatteWell,
-                            strokeCap = StrokeCap.Round,
-                            modifier = Modifier.fillMaxWidth().height(7.dp)
-                        )
-                        Text(
-                            text = "Streaming raster data directly to printer buffer over Wi-Fi...",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = StudioPalette.InkMuted
-                        )
-                    }
-                }
+                is JobState.Preparing,
+                is JobState.Sending,
                 is JobState.PrinterProcessing -> {
-                    val safeJobProgress = jobState.progress?.let {
-                        if (it.isNaN()) null else it.coerceIn(0f, 1f)
+                    val isPrinterPhase = jobState is JobState.PrinterProcessing
+                    val accentColor = if (isPrinterPhase) c.readyPine else c.accentPress
+                    val accentInk = if (isPrinterPhase) (if (c.isDark) c.inkPrimary else c.readyPine) else c.accentPressInk
+                    val softBg = if (isPrinterPhase) c.readyPineSoft else c.accentPressSoft
+
+                    val headline = when (jobState) {
+                        is JobState.Preparing -> activeJobTitle?.let { "Preparing $it" } ?: "Preparing document"
+                        is JobState.Sending -> "Sending · Page ${jobState.page}/${jobState.totalPages}"
+                        is JobState.PrinterProcessing -> {
+                            val total = jobState.totalPages
+                            if (total != null && total > 0) {
+                                val current = ((jobState.pagesCompleted ?: 0) + 1).coerceAtMost(total)
+                                "Printing · Page $current/$total"
+                            } else {
+                                activeJobTitle?.let { "Printing $it" } ?: "Printer is printing"
+                            }
+                        }
+                        else -> ""
                     }
-                    val animatedJobProgress by animateFloatAsState(
-                        targetValue = safeJobProgress ?: 0f,
-                        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow),
-                        label = "processing-progress"
-                    )
-                    val pct = if (safeJobProgress != null) (animatedJobProgress * 100).toInt() else null
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+
+                    val detailLine = when (jobState) {
+                        is JobState.Preparing -> jobState.detail.ifBlank { "Rendering raster and verifying printer connection..." }
+                        is JobState.Sending -> {
+                            val sizeNote = when {
+                                jobState.totalBytes > 0L -> "${formatBytes(jobState.bytesSent)} / ${formatBytes(jobState.totalBytes)}"
+                                jobState.bytesSent > 0L -> formatBytes(jobState.bytesSent)
+                                else -> "Streaming"
+                            }
+                            "$sizeNote · ${jobState.transportLabel}"
+                        }
+                        is JobState.PrinterProcessing -> jobState.detail.ifBlank { "Data received. Feeding paper to output tray." }
+                        else -> ""
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                color = accentColor,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = headline,
+                                style = MaterialTheme.typography.titleSmall.tabular(),
+                                fontWeight = FontWeight.Bold,
+                                color = accentInk,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                CircularProgressIndicator(
-                                    strokeWidth = 2.dp,
-                                    color = StudioPalette.ReadyPine,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "Step 3 of 3: Printer is Printing",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = StudioPalette.ReadyPine
-                                )
-                            }
-                            if (pct != null) {
+                            if (queuedCount > 0) {
                                 Surface(
                                     shape = RoundedCornerShape(StudioPalette.BadgeRadius),
-                                    color = StudioPalette.ReadyPineSoft,
-                                    border = BorderStroke(1.dp, StudioPalette.ReadyPine.copy(alpha = 0.35f))
+                                    color = c.sheetSurface,
+                                    border = BorderStroke(1.dp, c.hairline),
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                        .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
+                                        .bouncyClickable(targetScale = 0.95f, role = Role.Button, onClick = onOpenQueue)
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                            .padding(horizontal = 10.dp)
+                                    ) {
+                                        Text(
+                                            text = "+$queuedCount queued",
+                                            style = MaterialTheme.typography.labelSmall.tabular(),
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = c.inkPrimary
+                                        )
+                                    }
+                                }
+                            }
+                            if (targetProgress != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(StudioPalette.BadgeRadius),
+                                    color = softBg,
+                                    border = BorderStroke(1.dp, accentColor.copy(alpha = 0.35f))
                                 ) {
                                     Text(
-                                        text = "$pct%",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        text = "${(animatedProgress * 100).toInt()}%",
+                                        style = MaterialTheme.typography.labelMedium.tabular(),
                                         fontWeight = FontWeight.Bold,
-                                        color = StudioPalette.ReadyPine,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        color = accentInk,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
                                 }
-                            } else {
-                                Text(
-                                    text = "Hardware active",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = StudioPalette.InkMuted
-                                )
                             }
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                    }
+
+                    if (targetProgress != null) {
+                        LinearProgressIndicator(
+                            progress = { animatedProgress },
+                            color = accentColor,
+                            trackColor = c.matteWell,
+                            strokeCap = StrokeCap.Round,
+                            modifier = Modifier.fillMaxWidth().height(6.dp)
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            color = accentColor,
+                            trackColor = c.matteWell,
+                            strokeCap = StrokeCap.Round,
+                            modifier = Modifier.fillMaxWidth().height(6.dp)
+                        )
+                    }
+
+                    Text(
+                        text = detailLine,
+                        style = MaterialTheme.typography.labelSmall.tabular(),
+                        color = c.inkMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    if (jobState is JobState.PrinterProcessing && jobState.printerWarnings.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(StudioPalette.BadgeRadius),
+                            color = c.alertVenetianSoft,
+                            border = BorderStroke(1.dp, c.alertVenetian.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = jobState.detail.ifBlank { "Printer has received data and is feeding paper to print." },
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Medium,
-                                color = StudioPalette.InkPrimary,
-                                modifier = Modifier.weight(1f)
+                                text = "Printer notice: ${jobState.printerWarnings.joinToString(", ")}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = c.alertVenetian,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
-                            if (jobState.totalPages != null && jobState.totalPages > 0) {
-                                val current = ((jobState.pagesCompleted ?: 0) + 1).coerceAtMost(jobState.totalPages)
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = "Page $current of ${jobState.totalPages}",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = StudioPalette.ReadyPine
-                                )
-                            }
-                        }
-                        if (safeJobProgress != null) {
-                            LinearProgressIndicator(
-                                progress = { animatedJobProgress },
-                                color = StudioPalette.ReadyPine,
-                                trackColor = StudioPalette.MatteWell,
-                                strokeCap = StrokeCap.Round,
-                                modifier = Modifier.fillMaxWidth().height(7.dp)
-                            )
-                        } else {
-                            LinearProgressIndicator(
-                                color = StudioPalette.ReadyPine,
-                                trackColor = StudioPalette.MatteWell,
-                                strokeCap = StrokeCap.Round,
-                                modifier = Modifier.fillMaxWidth().height(7.dp)
-                            )
-                        }
-                        Text(
-                            text = "Data transfer complete. Collect pages from printer output tray.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = StudioPalette.InkMuted
-                        )
-                        if (jobState.printerWarnings.isNotEmpty()) {
-                            Surface(
-                                shape = RoundedCornerShape(StudioPalette.BadgeRadius),
-                                color = StudioPalette.AlertVenetianSoft,
-                                border = BorderStroke(1.dp, StudioPalette.AlertVenetian.copy(alpha = 0.4f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = "Printer notice: ${jobState.printerWarnings.joinToString(", ")}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = StudioPalette.AlertVenetian,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
                         }
                     }
                 }
                 is JobState.Completed -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val readyFg = if (c.isDark) c.inkPrimary else c.readyPine
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
                         ) {
+                            StudioIcons.Checkmark(tint = c.readyPine, size = 16.dp)
                             Text(
-                                text = "Print Job Completed Successfully",
+                                text = activeJobTitle?.let { "Printed $it" } ?: "Print Job Completed",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = StudioPalette.ReadyPine,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = "Done",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = StudioPalette.ReadyPine,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
-                                    .bouncyClickable(targetScale = 0.95f, onClick = onDismiss)
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                color = readyFg,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Text(
-                            text = jobState.message.ifBlank { "All pages have been transmitted and printed successfully." },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = StudioPalette.InkPrimary
-                        )
-                        LinearProgressIndicator(
-                            progress = { 1f },
-                            color = StudioPalette.ReadyPine,
-                            trackColor = StudioPalette.MatteWell,
-                            strokeCap = StrokeCap.Round,
-                            modifier = Modifier.fillMaxWidth().height(7.dp)
-                        )
-                        Text(
-                            text = "Your printed document is ready at the printer.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = StudioPalette.ReadyPine
-                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (hasQueueHistory) {
+                                Surface(
+                                    shape = RoundedCornerShape(StudioPalette.BadgeRadius),
+                                    color = c.sheetSurface,
+                                    border = BorderStroke(1.dp, c.hairline),
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                        .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
+                                        .bouncyClickable(targetScale = 0.95f, role = Role.Button, onClick = onOpenQueue)
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                            .padding(horizontal = 12.dp)
+                                    ) {
+                                        Text(
+                                            text = "Queue",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = c.inkPrimary
+                                        )
+                                    }
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(StudioPalette.BadgeRadius),
+                                color = c.readyPineSoft,
+                                border = BorderStroke(1.dp, c.readyPine.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                    .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
+                                    .bouncyClickable(targetScale = 0.95f, role = Role.Button, onClick = onDismiss)
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                        .padding(horizontal = 14.dp)
+                                ) {
+                                    Text(
+                                        text = "Done",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = readyFg
+                                    )
+                                }
+                            }
+                        }
                     }
+                    LinearProgressIndicator(
+                        progress = { 1f },
+                        color = c.readyPine,
+                        trackColor = c.matteWell,
+                        strokeCap = StrokeCap.Round,
+                        modifier = Modifier.fillMaxWidth().height(6.dp)
+                    )
+                    Text(
+                        text = jobState.message.ifBlank { "All pages printed successfully." },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = c.inkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 JobState.Cancelled -> {
                     Row(
@@ -3915,97 +6327,540 @@ class MainActivity : ComponentActivity() {
                                 text = "Print Job Cancelled",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = StudioPalette.InkMuted
+                                color = c.inkPrimary
                             )
                             Text(
-                                text = "The job was cancelled before printing finished.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = StudioPalette.InkMuted
+                                text = activeJobTitle ?: "Cancelled before completion.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = c.inkMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Text(
-                            text = "Dismiss",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = StudioPalette.InkMuted,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
-                                .bouncyClickable(targetScale = 0.95f, onClick = onDismiss)
-                                .padding(start = 8.dp)
-                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Surface(
+                                shape = RoundedCornerShape(StudioPalette.BadgeRadius),
+                                color = c.accentPressSoft,
+                                border = BorderStroke(1.dp, c.accentPress.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                    .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
+                                    .bouncyClickable(targetScale = 0.95f, role = Role.Button, onClick = onRetry)
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                        .padding(horizontal = 12.dp)
+                                ) {
+                                    Text(
+                                        text = "Retry",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = c.accentPressInk
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(StudioPalette.BadgeRadius),
+                                color = c.sheetSurface,
+                                border = BorderStroke(1.dp, c.hairline),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                    .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
+                                    .bouncyClickable(targetScale = 0.95f, role = Role.Button, onClick = onDismiss)
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                        .padding(horizontal = 12.dp)
+                                ) {
+                                    Text(
+                                        text = "Dismiss",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = c.inkMuted
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
                 is JobState.Failed -> {
                     val errorInfo = remember(jobState) {
                         UserFacingErrorFormatter.fromJobState(jobState)
                     }
-                    Column(
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
                         ) {
+                            StudioIcons.AlertTriangle(tint = c.alertVenetian, size = 16.dp)
                             Text(
                                 text = errorInfo.title,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = StudioPalette.AlertVenetian,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = "Dismiss",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = StudioPalette.AlertVenetian,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
-                                    .bouncyClickable(targetScale = 0.95f, onClick = onDismiss)
-                                    .padding(start = 8.dp, top = 2.dp, bottom = 2.dp)
+                                color = c.alertVenetian,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Text(
-                            text = errorInfo.explanation,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = StudioPalette.InkPrimary
-                        )
-                        if (errorInfo.actionHint.isNotBlank()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Surface(
                                 shape = RoundedCornerShape(StudioPalette.BadgeRadius),
-                                color = StudioPalette.PaperCanvas,
-                                border = BorderStroke(1.dp, StudioPalette.Hairline),
-                                modifier = Modifier.fillMaxWidth()
+                                color = c.accentPressSoft,
+                                border = BorderStroke(1.dp, c.accentPress.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                    .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
+                                    .bouncyClickable(targetScale = 0.95f, role = Role.Button, onClick = onRetry)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                        .padding(horizontal = 12.dp)
                                 ) {
                                     Text(
-                                        text = "What to do:",
+                                        text = "Retry",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = StudioPalette.AccentPressInk
+                                        color = c.accentPressInk
                                     )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(StudioPalette.BadgeRadius),
+                                color = c.sheetSurface,
+                                border = BorderStroke(1.dp, c.alertVenetian.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                    .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
+                                    .bouncyClickable(targetScale = 0.95f, role = Role.Button, onClick = onDismiss)
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                        .padding(horizontal = 12.dp)
+                                ) {
                                     Text(
-                                        text = errorInfo.actionHint,
+                                        text = "Dismiss",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = StudioPalette.InkPrimary,
-                                        modifier = Modifier.weight(1f)
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = c.alertVenetian
                                     )
                                 }
                             }
                         }
-                        if (!errorInfo.technicalDetail.isNullOrBlank() && errorInfo.technicalDetail != errorInfo.explanation) {
+                    }
+                    Text(
+                        text = errorInfo.explanation,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.inkPrimary
+                    )
+                    if (errorInfo.actionHint.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(StudioPalette.BadgeRadius),
+                            color = c.paperCanvas,
+                            border = BorderStroke(1.dp, c.hairline),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "What to do:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = c.accentPressInk
+                                )
+                                Text(
+                                    text = errorInfo.actionHint,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = c.inkPrimary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun PrintQueueDialog(
+        queue: List<QueuedPrintJob>,
+        onCancelActive: () -> Unit,
+        onMoveUp: (Long) -> Unit,
+        onRemove: (Long) -> Unit,
+        onRetry: (QueuedPrintJob) -> Unit,
+        onClearFinished: () -> Unit,
+        onDismiss: () -> Unit
+    ) {
+        val c = StudioPalette.current
+        val activeJobs = remember(queue) { queue.filter { it.status == QueuedJobStatus.PRINTING } }
+        val queuedJobs = remember(queue) { queue.filter { it.status == QueuedJobStatus.QUEUED } }
+        val finishedJobs = remember(queue) {
+            queue.filter {
+                it.status == QueuedJobStatus.COMPLETED ||
+                    it.status == QueuedJobStatus.FAILED ||
+                    it.status == QueuedJobStatus.CANCELLED
+            }.reversed()
+        }
+
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(StudioPalette.CardRadius),
+                color = c.sheetSurface,
+                border = BorderStroke(1.dp, c.hairline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = StudioSpacing.lg, vertical = StudioSpacing.xl)
+                    .widthIn(max = 520.dp)
+                    .heightIn(max = 640.dp)
+                    .dialogEntrance(initialScale = 0.96f, durationMillis = 220)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(StudioSpacing.md)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = errorInfo.technicalDetail,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = StudioPalette.InkMuted,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+                                text = "Print Queue",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = c.inkPrimary
                             )
+                            Text(
+                                text = "${activeJobs.size} active · ${queuedJobs.size} queued · ${finishedJobs.size} finished",
+                                style = MaterialTheme.typography.labelSmall.tabular(),
+                                color = c.inkMuted
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm), verticalAlignment = Alignment.CenterVertically) {
+                            if (finishedJobs.isNotEmpty()) {
+                                Surface(
+                                    shape = RoundedCornerShape(StudioPalette.BadgeRadius),
+                                    color = c.paperCanvas,
+                                    border = BorderStroke(1.dp, c.hairline),
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                        .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
+                                        .bouncyClickable(targetScale = 0.95f, role = Role.Button, onClick = onClearFinished)
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                            .padding(horizontal = StudioSpacing.md)
+                                    ) {
+                                        Text(
+                                            text = "Clear done",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = c.inkMuted
+                                        )
+                                    }
+                                }
+                            }
+                            StudioIconButton(
+                                onClick = onDismiss,
+                                contentDescription = "Close print queue",
+                                containerColor = c.matteWell,
+                                borderColor = c.hairline
+                            ) {
+                                StudioIcons.Close(tint = c.inkPrimary, size = 18.dp)
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = c.hairline)
+
+                    if (queue.isEmpty()) {
+                        StudioEmptyState(
+                            title = "Print queue is empty",
+                            message = "Tap Print on any document or scan to start or queue jobs.",
+                            icon = { tint -> StudioIcons.Queue(tint = tint, size = 26.dp) }
+                        )
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f, fill = false)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (activeJobs.isNotEmpty()) {
+                                StudioSectionLabel(text = "Printing Now")
+                                activeJobs.forEach { item ->
+                                    val prog = computeUnifiedJobProgress(item.jobState)
+                                    Surface(
+                                        shape = RoundedCornerShape(StudioPalette.ControlRadius),
+                                        color = c.paperCanvas,
+                                        border = BorderStroke(1.dp, c.accentPress.copy(alpha = 0.45f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(StudioSpacing.md),
+                                            verticalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = item.title,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = c.inkPrimary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = "${item.printer.name} · ${item.pageSummary}",
+                                                        style = MaterialTheme.typography.labelSmall.tabular(),
+                                                        color = c.inkMuted,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                Row(
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    if (prog != null) {
+                                                        Text(
+                                                            text = "${(prog * 100).toInt()}%",
+                                                            style = MaterialTheme.typography.labelMedium.tabular(),
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = c.accentPressInk
+                                                        )
+                                                    }
+                                                    Surface(
+                                                        shape = RoundedCornerShape(StudioPalette.BadgeRadius),
+                                                        color = c.alertVenetianSoft,
+                                                        border = BorderStroke(1.dp, c.alertVenetian.copy(alpha = 0.4f)),
+                                                        modifier = Modifier
+                                                            .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                                            .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
+                                                            .bouncyClickable(targetScale = 0.95f, role = Role.Button, onClick = onCancelActive)
+                                                    ) {
+                                                        Box(
+                                                            contentAlignment = Alignment.Center,
+                                                            modifier = Modifier
+                                                                .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                                                .padding(horizontal = StudioSpacing.md)
+                                                        ) {
+                                                            Text(
+                                                                text = "Cancel",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = c.alertVenetian
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            if (prog != null) {
+                                                LinearProgressIndicator(
+                                                    progress = { prog },
+                                                    color = c.accentPress,
+                                                    trackColor = c.matteWell,
+                                                    strokeCap = StrokeCap.Round,
+                                                    modifier = Modifier.fillMaxWidth().height(6.dp)
+                                                )
+                                            } else {
+                                                LinearProgressIndicator(
+                                                    color = c.accentPress,
+                                                    trackColor = c.matteWell,
+                                                    strokeCap = StrokeCap.Round,
+                                                    modifier = Modifier.fillMaxWidth().height(6.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (queuedJobs.isNotEmpty()) {
+                                StudioSectionLabel(text = "Up Next (${queuedJobs.size})")
+                                queuedJobs.forEachIndexed { idx, item ->
+                                    Surface(
+                                        shape = RoundedCornerShape(StudioPalette.ControlRadius),
+                                        color = c.paperCanvas,
+                                        border = BorderStroke(1.dp, c.hairline),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(StudioSpacing.md),
+                                            horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(StudioPalette.BadgeRadius),
+                                                color = c.matteWell
+                                            ) {
+                                                Text(
+                                                    text = "#${idx + 1}",
+                                                    style = MaterialTheme.typography.labelSmall.tabular(),
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = c.inkMuted,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = item.title,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = c.inkPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "${item.printer.name} · ${item.pageSummary}",
+                                                    style = MaterialTheme.typography.labelSmall.tabular(),
+                                                    color = c.inkMuted,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            if (idx > 0) {
+                                                StudioIconButton(
+                                                    onClick = { onMoveUp(item.id) },
+                                                    contentDescription = "Move ${item.title} up in queue",
+                                                    containerColor = c.sheetSurface,
+                                                    borderColor = c.hairline
+                                                ) {
+                                                    StudioIcons.ArrowVertical(tint = c.inkPrimary, pointUp = true, size = 16.dp)
+                                                }
+                                            }
+                                            StudioIconButton(
+                                                onClick = { onRemove(item.id) },
+                                                contentDescription = "Remove ${item.title} from queue",
+                                                containerColor = c.sheetSurface,
+                                                borderColor = c.hairline
+                                            ) {
+                                                StudioIcons.Trash(tint = c.alertVenetian, size = 16.dp)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (finishedJobs.isNotEmpty()) {
+                                StudioSectionLabel(text = "Recent")
+                                finishedJobs.forEach { item ->
+                                    val badgeTone = when (item.status) {
+                                        QueuedJobStatus.COMPLETED -> StudioBadgeTone.Ready
+                                        QueuedJobStatus.FAILED -> StudioBadgeTone.Alert
+                                        else -> StudioBadgeTone.Neutral
+                                    }
+                                    val statusLabel = when (item.status) {
+                                        QueuedJobStatus.COMPLETED -> "Done"
+                                        QueuedJobStatus.FAILED -> "Failed"
+                                        QueuedJobStatus.CANCELLED -> "Cancelled"
+                                        else -> ""
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(StudioPalette.ControlRadius),
+                                        color = c.paperCanvas,
+                                        border = BorderStroke(1.dp, c.hairline),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(StudioSpacing.md),
+                                            horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(StudioSpacing.xs)) {
+                                                Row(
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    StudioStatusBadge(
+                                                        text = statusLabel,
+                                                        tone = badgeTone,
+                                                        leadingDot = false
+                                                    )
+                                                    Text(
+                                                        text = item.title,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = c.inkPrimary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                val subText = when (val st = item.jobState) {
+                                                    is JobState.Failed -> st.message
+                                                    else -> "${item.printer.name} · ${item.pageSummary}"
+                                                }
+                                                Text(
+                                                    text = subText,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = c.inkMuted,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(StudioPalette.BadgeRadius),
+                                                color = c.accentPressSoft,
+                                                border = BorderStroke(1.dp, c.accentPress.copy(alpha = 0.45f)),
+                                                modifier = Modifier
+                                                    .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                                    .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
+                                                    .bouncyClickable(targetScale = 0.95f, role = Role.Button) { onRetry(item) }
+                                            ) {
+                                                Box(
+                                                    contentAlignment = Alignment.Center,
+                                                    modifier = Modifier
+                                                        .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                                        .padding(horizontal = StudioSpacing.md)
+                                                ) {
+                                                    Text(
+                                                        text = if (item.status == QueuedJobStatus.COMPLETED) "Reprint" else "Retry",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = c.accentPressInk
+                                                    )
+                                                }
+                                            }
+                                            StudioIconButton(
+                                                onClick = { onRemove(item.id) },
+                                                contentDescription = "Remove ${item.title}",
+                                                containerColor = c.sheetSurface,
+                                                borderColor = c.hairline
+                                            ) {
+                                                StudioIcons.Close(tint = c.inkMuted, size = 15.dp)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -4021,27 +6876,23 @@ class MainActivity : ComponentActivity() {
         activeStage: Int,
         modifier: Modifier = Modifier
     ) {
+        val c = StudioPalette.current
         val isCompleted = activeStage > stepIndex
         val isActive = activeStage == stepIndex
         val bg = when {
-            isCompleted -> StudioPalette.ReadyPineSoft
-            isActive -> StudioPalette.AccentPressSoft
-            else -> StudioPalette.MatteWell
+            isCompleted -> c.readyPineSoft
+            isActive -> c.accentPressSoft
+            else -> c.matteWell
         }
         val fg = when {
-            isCompleted -> StudioPalette.ReadyPine
-            isActive -> StudioPalette.AccentPressInk
-            else -> StudioPalette.InkMuted
+            isCompleted -> if (c.isDark) c.inkPrimary else c.readyPine
+            isActive -> c.accentPressInk
+            else -> c.inkMuted
         }
         val border = if (isActive) {
-            BorderStroke(1.dp, StudioPalette.AccentPress.copy(alpha = 0.5f))
+            BorderStroke(1.dp, c.accentPress.copy(alpha = 0.5f))
         } else {
             null
-        }
-        val text = when {
-            isCompleted -> "Done • $label"
-            isActive -> "$stepNumber • $label"
-            else -> "$stepNumber. $label"
         }
         Surface(
             shape = RoundedCornerShape(StudioPalette.BadgeRadius),
@@ -4049,13 +6900,18 @@ class MainActivity : ComponentActivity() {
             border = border,
             modifier = modifier
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
+            Row(
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp)
             ) {
+                if (isCompleted) {
+                    StudioIcons.Checkmark(tint = c.readyPine, size = 11.dp)
+                    Spacer(Modifier.width(4.dp))
+                }
                 Text(
-                    text = text,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    text = if (isCompleted) label else "$stepNumber. $label",
+                    style = MaterialTheme.typography.labelSmall.tabular(),
                     fontWeight = if (isActive || isCompleted) FontWeight.SemiBold else FontWeight.Normal,
                     color = fg,
                     maxLines = 1
@@ -4070,10 +6926,45 @@ class MainActivity : ComponentActivity() {
         else -> String.format(java.util.Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
     }
 
+    internal enum class QueuedJobStatus {
+        QUEUED, PRINTING, COMPLETED, FAILED, CANCELLED
+    }
+
+    internal data class QueuedPrintJob(
+        val id: Long,
+        val title: String,
+        val printer: DiscoveredPrinter,
+        val docInfo: PageRenderer.DocumentInfo?,
+        val bitmaps: List<Bitmap>,
+        val options: PrintJobOptions,
+        val secondaryIdBackBitmap: Bitmap?,
+        val status: QueuedJobStatus = QueuedJobStatus.QUEUED,
+        val jobState: JobState = JobState.Idle,
+        val pageSummary: String = ""
+    )
+
     companion object {
         private val nextPickSeq = AtomicLong(1L)
+        private val nextQueueJobSeq = AtomicLong(1L)
         private const val KEY_PICK_URI = "openprint_pick_uri"
         private const val KEY_PICK_SEQ = "openprint_pick_seq"
+
+        internal fun computeUnifiedJobProgress(jobState: JobState): Float? = when (jobState) {
+            JobState.Idle, JobState.Cancelled, is JobState.Failed -> 0f
+            is JobState.Preparing -> null
+            is JobState.Sending -> {
+                val safe = if (jobState.progress.isNaN()) 0f else jobState.progress.coerceIn(0f, 1f)
+                0.15f + 0.55f * safe
+            }
+            is JobState.PrinterProcessing -> {
+                val safe = jobState.progress?.takeUnless { it.isNaN() }?.coerceIn(0f, 1f) ?: 0.5f
+                0.70f + 0.29f * safe
+            }
+            is JobState.Completed -> 1f
+        }
+
+        internal fun countPendingQueueJobs(queue: List<QueuedPrintJob>): Int =
+            queue.count { it.status == QueuedJobStatus.QUEUED || it.status == QueuedJobStatus.PRINTING }
 
         private val PrintOptionsSaver: Saver<PrintJobOptions, Any> = listSaver<PrintJobOptions, Any>(
             save = { o -> saveOptionsToList(o) },
