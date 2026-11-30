@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.hardware.usb.UsbManager
 import android.os.Build
+import io.openprint.engine.bt.BluetoothEscposTransport
 import io.openprint.engine.ipp.IppClient
 import io.openprint.engine.model.DiscoveredPrinter
 import io.openprint.engine.model.PrinterCapabilities
@@ -33,7 +34,7 @@ object PrinterDiscoveryCoordinator {
         val probedEndpoints = ConcurrentHashMap.newKeySet<String>()
 
         fun emitMerged(candidate: DiscoveredPrinter) {
-            val mergeKey = if (candidate.isUsb) candidate.id else candidate.host
+            val mergeKey = if (candidate.isUsb || candidate.isBluetooth) candidate.id else candidate.host
             val snapshot = synchronized(byHost) {
                 val existing = byHost[mergeKey]
                 val resolved = mergePrinter(existing, candidate)
@@ -60,6 +61,11 @@ object PrinterDiscoveryCoordinator {
         val initialUsb = UsbPrinterTransport.discoverPrinters(context)
         for (usb in initialUsb) {
             emitMerged(usb)
+        }
+
+        val initialBt = BluetoothEscposTransport.discoverPrinters(context)
+        for (bt in initialBt) {
+            emitMerged(bt)
         }
 
         val appCtx = context.applicationContext
@@ -281,7 +287,12 @@ object PrinterDiscoveryCoordinator {
         PrinterTransport.IPP -> 0
         PrinterTransport.IPPS -> 1
         PrinterTransport.RAW_ESCPR -> 2
-        PrinterTransport.USB_ESCPR -> 3
+        PrinterTransport.RAW_PCL,
+        PrinterTransport.RAW_POSTSCRIPT -> 3
+        PrinterTransport.USB_ESCPR,
+        PrinterTransport.USB_PCL,
+        PrinterTransport.USB_POSTSCRIPT -> 4
+        PrinterTransport.BT_ESCPOS -> 5
     }
 
     private fun sourceRank(source: String): Int = when (source) {

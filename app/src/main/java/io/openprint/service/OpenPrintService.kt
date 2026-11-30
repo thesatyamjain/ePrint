@@ -573,8 +573,13 @@ class OpenPrintService : PrintService() {
                     val port = when (transport) {
                         PrinterTransport.IPP -> 631
                         PrinterTransport.IPPS -> 443
-                        PrinterTransport.RAW_ESCPR -> 9100
-                        PrinterTransport.USB_ESCPR -> 0
+                        PrinterTransport.RAW_ESCPR,
+                        PrinterTransport.RAW_PCL,
+                        PrinterTransport.RAW_POSTSCRIPT -> 9100
+                        PrinterTransport.USB_ESCPR,
+                        PrinterTransport.USB_PCL,
+                        PrinterTransport.USB_POSTSCRIPT,
+                        PrinterTransport.BT_ESCPOS -> 0
                     }
                     DiscoveredPrinter(
                         id = localId,

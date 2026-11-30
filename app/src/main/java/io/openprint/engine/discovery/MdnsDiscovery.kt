@@ -44,8 +44,13 @@ class MdnsDiscovery(context: Context) {
         val port = if (resolved.port > 0) resolved.port else when (transport) {
             PrinterTransport.IPPS -> 443
             PrinterTransport.IPP -> 631
-            PrinterTransport.RAW_ESCPR -> 9100
-            PrinterTransport.USB_ESCPR -> 0
+            PrinterTransport.RAW_ESCPR,
+            PrinterTransport.RAW_PCL,
+            PrinterTransport.RAW_POSTSCRIPT -> 9100
+            PrinterTransport.USB_ESCPR,
+            PrinterTransport.USB_PCL,
+            PrinterTransport.USB_POSTSCRIPT,
+            PrinterTransport.BT_ESCPOS -> 0
         }
         val txt = readTxtAttributes(resolved)
         val rp = txt["rp"]?.trim()?.takeIf { it.isNotBlank() }?.let {
