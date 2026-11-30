@@ -402,6 +402,30 @@ class ServiceAndUiHelpersTest {
         assertTrue(resetOptions.fitToPage)
     }
 
+    @Test
+    fun unifiedJobProgressIsMonotonicAcrossStages() {
+        assertNull(MainActivity.computeUnifiedJobProgress(io.openprint.engine.model.JobState.Preparing("Connecting...")))
+        val sendStart = MainActivity.computeUnifiedJobProgress(
+            io.openprint.engine.model.JobState.Sending(1, 2, 0f, 0L, 100L, "IPP")
+        )!!
+        val sendEnd = MainActivity.computeUnifiedJobProgress(
+            io.openprint.engine.model.JobState.Sending(2, 2, 1f, 100L, 100L, "IPP")
+        )!!
+        val procStart = MainActivity.computeUnifiedJobProgress(
+            io.openprint.engine.model.JobState.PrinterProcessing(1, "Printing", progress = 0f)
+        )!!
+        val procEnd = MainActivity.computeUnifiedJobProgress(
+            io.openprint.engine.model.JobState.PrinterProcessing(1, "Printing", progress = 1f)
+        )!!
+        val done = MainActivity.computeUnifiedJobProgress(io.openprint.engine.model.JobState.Completed("OK"))!!
+
+        assertTrue(sendStart >= 0.15f)
+        assertTrue(sendEnd <= procStart + 0.001f)
+        assertTrue(procEnd < done)
+        assertEquals(1f, done, 0.0001f)
+        assertEquals(0f, MainActivity.computeUnifiedJobProgress(io.openprint.engine.model.JobState.Cancelled)!!, 0.0001f)
+    }
+
     private class FakeSharedPreferences : SharedPreferences {
         private val data = mutableMapOf<String, Any>()
 

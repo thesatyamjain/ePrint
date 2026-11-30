@@ -4,20 +4,32 @@ import android.app.Activity
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -31,7 +43,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -50,7 +61,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -66,11 +76,22 @@ import io.openprint.engine.ipp.IppClient
 import io.openprint.engine.model.DiscoveredPrinter
 import io.openprint.engine.model.PrinterTransport
 import io.openprint.ui.theme.OpenPrintTheme
+import io.openprint.ui.theme.StudioBadgeTone
+import io.openprint.ui.theme.StudioCard
+import io.openprint.ui.theme.StudioEmptyState
 import io.openprint.ui.theme.StudioHaptics
 import io.openprint.ui.theme.StudioIcons
+import io.openprint.ui.theme.StudioMotion
 import io.openprint.ui.theme.StudioPalette
+import io.openprint.ui.theme.StudioPrimaryButton
+import io.openprint.ui.theme.StudioSectionLabel
+import io.openprint.ui.theme.StudioSpacing
+import io.openprint.ui.theme.StudioStatusBadge
+import io.openprint.ui.theme.bouncyClickable
 import io.openprint.ui.theme.enableStudioEdgeToEdge
+import io.openprint.ui.theme.isReducedMotion
 import io.openprint.ui.theme.pressDamp
+import io.openprint.ui.theme.tabular
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -81,11 +102,8 @@ import java.net.Socket
 import java.net.URI
 
 /**
- * Design Read: Architectural studio diagnostic canvas with segmented pill controls,
- * responsive telemetry sweep animation, and structured capability telemetry cards.
- *
- * Allows manual IP/hostname entry and live SNMP/IPP probe verification from both
- * the System Print dialog (addPrintersActivity) and OpenPrint Studio.
+ * Design Read: Hardware-atelier network printer provisioning canvas with FlowRow protocol selector,
+ * live SNMP/IPP diagnostic telemetry card, >=44dp touch targets, and light/dark WCAG AA contrast.
  */
 class AddPrintersActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -116,17 +134,22 @@ class AddPrintersActivity : ComponentActivity() {
         val errorMessage: String? = null
     )
 
-    private enum class ProtocolOption(val title: String) {
-        IPP_RECOMMENDED("IPP (Recommended)"),
-        RAW_9100("Raw 9100 / JetDirect"),
-        LPR_LPD("LPR / LPD")
+    private enum class ProtocolOption(val title: String, val badge: String) {
+        IPP_RECOMMENDED("IPP", "631 • Recommended"),
+        RAW_9100("Raw 9100", "ESC/P-R"),
+        RAW_PCL("Raw 9100", "PCL5"),
+        RAW_PS("Raw 9100", "PostScript"),
+        LPR_LPD("LPR / LPD", "515")
     }
 
+    @OptIn(ExperimentalLayoutApi::class)
     @Composable
     private fun AddPrinterScreen(onBack: () -> Unit, onSaved: () -> Unit) {
         val scope = rememberCoroutineScope()
         val haptic = LocalHapticFeedback.current
         val focusManager = LocalFocusManager.current
+        val palette = StudioPalette.current
+        val reducedMotion = isReducedMotion()
 
         var selectedProtocol by rememberSaveable { mutableStateOf(ProtocolOption.IPP_RECOMMENDED) }
         var host by rememberSaveable { mutableStateOf("") }
@@ -154,6 +177,16 @@ class AddPrintersActivity : ComponentActivity() {
                 }
                 ProtocolOption.RAW_9100 -> {
                     transport = PrinterTransport.RAW_ESCPR
+                    portText = "9100"
+                    resourcePath = ""
+                }
+                ProtocolOption.RAW_PCL -> {
+                    transport = PrinterTransport.RAW_PCL
+                    portText = "9100"
+                    resourcePath = ""
+                }
+                ProtocolOption.RAW_PS -> {
+                    transport = PrinterTransport.RAW_POSTSCRIPT
                     portText = "9100"
                     resourcePath = ""
                 }
@@ -187,113 +220,72 @@ class AddPrintersActivity : ComponentActivity() {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(StudioPalette.PaperCanvas)
+                .background(palette.paperCanvas)
                 .safeDrawingPadding()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(horizontal = 20.dp, vertical = StudioSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(StudioSpacing.lg)
         ) {
-            // Back Button
+            // Back Navigation (>=44dp touch target)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
+                    .defaultMinSize(minWidth = StudioSpacing.MinTouchTarget, minHeight = StudioSpacing.MinTouchTarget)
                     .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
-                    .pressDamp()
-                    .clickable(role = Role.Button) {
-                        StudioHaptics.tick(haptic)
-                        onBack()
-                    }
-                    .padding(horizontal = 4.dp, vertical = 8.dp)
+                    .bouncyClickable(role = Role.Button) { onBack() }
+                    .padding(horizontal = StudioSpacing.sm, vertical = 10.dp)
             ) {
-                StudioIcons.Chevron(tint = StudioPalette.InkPrimary, pointRight = false, size = 18.dp)
+                StudioIcons.Chevron(tint = palette.inkPrimary, pointRight = false, size = 18.dp)
                 Text(
                     text = "Back",
                     style = MaterialTheme.typography.labelMedium,
-                    color = StudioPalette.InkPrimary
+                    color = palette.inkPrimary
                 )
             }
 
             // Screen Header
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(StudioSpacing.xs)) {
                 Text(
                     text = "Add Network Printer",
                     style = MaterialTheme.typography.headlineLarge,
-                    color = StudioPalette.InkPrimary
+                    color = palette.inkPrimary
                 )
                 Text(
-                    text = "Connect to a printer manually using its IP address or local network name.",
+                    text = "Connect manually using a static IP address, hostname, or printer URI.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = StudioPalette.InkMuted
+                    color = palette.inkMuted
                 )
             }
 
             // Main Setup Card
-            Surface(
-                shape = RoundedCornerShape(StudioPalette.CardRadius),
-                color = StudioPalette.SheetSurface,
-                border = BorderStroke(1.dp, StudioPalette.Hairline),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    // Protocol Segmented Pill Selector
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = "Printing Protocol",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = StudioPalette.InkPrimary
-                        )
+            StudioCard(contentPadding = PaddingValues(StudioSpacing.lg)) {
+                Column(verticalArrangement = Arrangement.spacedBy(StudioSpacing.lg)) {
+                    // Clean FlowRow Protocol Selector (>=44dp targets, zero truncation)
+                    Column(verticalArrangement = Arrangement.spacedBy(StudioSpacing.sm)) {
+                        StudioSectionLabel(text = "Printing Protocol")
 
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(StudioPalette.MatteWell, RoundedCornerShape(StudioPalette.ControlRadius))
-                                .padding(3.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm),
+                            verticalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
                         ) {
                             ProtocolOption.entries.forEach { option ->
-                                val selected = selectedProtocol == option
-                                Surface(
-                                    shape = RoundedCornerShape(StudioPalette.ControlRadius - 2.dp),
-                                    color = if (selected) StudioPalette.SheetSurface else Color.Transparent,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (selected) StudioPalette.AccentPress.copy(alpha = 0.5f) else Color.Transparent
-                                    ),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(StudioPalette.ControlRadius - 2.dp))
-                                        .pressDamp()
-                                        .clickable(role = Role.Tab) {
-                                            syncProtocolSelection(option)
-                                        }
-                                ) {
-                                    Text(
-                                        text = option.title,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) StudioPalette.AccentPressInk else StudioPalette.InkMuted,
-                                        textAlign = TextAlign.Center,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 10.dp, horizontal = 4.dp)
-                                    )
-                                }
+                                ProtocolChip(
+                                    title = option.title,
+                                    badge = option.badge,
+                                    selected = selectedProtocol == option,
+                                    onClick = { syncProtocolSelection(option) }
+                                )
                             }
                         }
                     }
 
-                    HorizontalDivider(color = StudioPalette.Hairline)
+                    HorizontalDivider(color = palette.hairline)
 
-                    // Grouped Inputs Section
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        // IP Address or Hostname Input
+                    // Network Endpoint Inputs
+                    Column(verticalArrangement = Arrangement.spacedBy(StudioSpacing.md)) {
                         OutlinedTextField(
                             value = host,
                             onValueChange = { raw ->
@@ -306,6 +298,8 @@ class AddPrintersActivity : ComponentActivity() {
                                     transport = parsed.transport
                                     selectedProtocol = when (parsed.transport) {
                                         PrinterTransport.RAW_ESCPR -> if (parsed.portText == "515") ProtocolOption.LPR_LPD else ProtocolOption.RAW_9100
+                                        PrinterTransport.RAW_PCL -> ProtocolOption.RAW_PCL
+                                        PrinterTransport.RAW_POSTSCRIPT -> ProtocolOption.RAW_PS
                                         else -> ProtocolOption.IPP_RECOMMENDED
                                     }
                                 } else {
@@ -325,15 +319,16 @@ class AddPrintersActivity : ComponentActivity() {
                             ),
                             shape = RoundedCornerShape(StudioPalette.ControlRadius),
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = StudioPalette.AccentPress,
-                                unfocusedBorderColor = StudioPalette.Hairline,
-                                focusedLabelColor = StudioPalette.AccentPress,
-                                unfocusedLabelColor = StudioPalette.InkMuted
+                                focusedBorderColor = palette.accentPress,
+                                unfocusedBorderColor = palette.hairline,
+                                focusedTextColor = palette.inkPrimary,
+                                unfocusedTextColor = palette.inkPrimary,
+                                focusedLabelColor = palette.accentPress,
+                                unfocusedLabelColor = palette.inkMuted
                             ),
                             modifier = Modifier.fillMaxWidth()
                         )
 
-                        // Port & Queue/Resource Path Input Row
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -347,7 +342,7 @@ class AddPrintersActivity : ComponentActivity() {
                                 label = { Text("Port") },
                                 isError = portInvalid,
                                 supportingText = if (portInvalid) {
-                                    { Text("1–65535") }
+                                    { Text("1-65535") }
                                 } else {
                                     null
                                 },
@@ -358,10 +353,12 @@ class AddPrintersActivity : ComponentActivity() {
                                 ),
                                 shape = RoundedCornerShape(StudioPalette.ControlRadius),
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = StudioPalette.AccentPress,
-                                    unfocusedBorderColor = StudioPalette.Hairline,
-                                    focusedLabelColor = StudioPalette.AccentPress,
-                                    unfocusedLabelColor = StudioPalette.InkMuted
+                                    focusedBorderColor = palette.accentPress,
+                                    unfocusedBorderColor = palette.hairline,
+                                    focusedTextColor = palette.inkPrimary,
+                                    unfocusedTextColor = palette.inkPrimary,
+                                    focusedLabelColor = palette.accentPress,
+                                    unfocusedLabelColor = palette.inkMuted
                                 ),
                                 modifier = Modifier.weight(0.35f)
                             )
@@ -375,7 +372,7 @@ class AddPrintersActivity : ComponentActivity() {
                                 label = {
                                     Text(
                                         if (selectedProtocol == ProtocolOption.LPR_LPD) "Queue / Service"
-                                        else "Printer Path (e.g. /ipp/print)"
+                                        else "Printer Path"
                                     )
                                 },
                                 placeholder = {
@@ -391,16 +388,17 @@ class AddPrintersActivity : ComponentActivity() {
                                 ),
                                 shape = RoundedCornerShape(StudioPalette.ControlRadius),
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = StudioPalette.AccentPress,
-                                    unfocusedBorderColor = StudioPalette.Hairline,
-                                    focusedLabelColor = StudioPalette.AccentPress,
-                                    unfocusedLabelColor = StudioPalette.InkMuted
+                                    focusedBorderColor = palette.accentPress,
+                                    unfocusedBorderColor = palette.hairline,
+                                    focusedTextColor = palette.inkPrimary,
+                                    unfocusedTextColor = palette.inkPrimary,
+                                    focusedLabelColor = palette.accentPress,
+                                    unfocusedLabelColor = palette.inkMuted
                                 ),
                                 modifier = Modifier.weight(0.65f)
                             )
                         }
 
-                        // Display Name Input
                         OutlinedTextField(
                             value = customName,
                             onValueChange = { customName = it.replace("\n", "").replace("\r", "") },
@@ -411,26 +409,33 @@ class AddPrintersActivity : ComponentActivity() {
                             keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
                             shape = RoundedCornerShape(StudioPalette.ControlRadius),
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = StudioPalette.AccentPress,
-                                unfocusedBorderColor = StudioPalette.Hairline,
-                                focusedLabelColor = StudioPalette.AccentPress,
-                                unfocusedLabelColor = StudioPalette.InkMuted
+                                focusedBorderColor = palette.accentPress,
+                                unfocusedBorderColor = palette.hairline,
+                                focusedTextColor = palette.inkPrimary,
+                                unfocusedTextColor = palette.inkPrimary,
+                                focusedLabelColor = palette.accentPress,
+                                unfocusedLabelColor = palette.inkMuted
                             ),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
 
-                    // Live Diagnostic Result Card
-                    if (diagnosticResult != null) {
-                        DiagnosticResultCard(result = diagnosticResult!!)
+                    // Live Diagnostic Telemetry Card
+                    AnimatedVisibility(
+                        visible = diagnosticResult != null,
+                        enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(StudioMotion.StandardDurationMs)) + expandVertically(),
+                        exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(StudioMotion.QuickDurationMs)) + shrinkVertically()
+                    ) {
+                        diagnosticResult?.let { result ->
+                            DiagnosticResultCard(result = result)
+                        }
                     }
 
-                    // Action Buttons (Live Probe & Save)
+                    // Primary Actions (>=44dp touch targets)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        // Live Probe Button with Sweep/Pulse Animation
                         ProbeButton(
                             probing = probing,
                             enabled = host.isNotBlank() && !portInvalid && !probing,
@@ -457,7 +462,7 @@ class AddPrintersActivity : ComponentActivity() {
                                             discoverySource = "Saved"
                                         )
 
-                                        if (activeTransport == PrinterTransport.RAW_ESCPR) {
+                                        if (activeTransport != PrinterTransport.IPP && activeTransport != PrinterTransport.IPPS) {
                                             val reachable = withContext(Dispatchers.IO) {
                                                 runCatching {
                                                     Socket().use { s -> s.connect(InetSocketAddress(cleanHost, port), 2500) }
@@ -476,7 +481,7 @@ class AddPrintersActivity : ComponentActivity() {
                                                     attemptedHost = cleanHost,
                                                     attemptedPort = port,
                                                     makeAndModel = model,
-                                                    protocolDetails = "Raw TCP Byte Stream (Port $port)",
+                                                    protocolDetails = "${activeTransport.label} (Port $port)",
                                                     hardwareFeatures = if (snmp != null) "SNMP verified • Direct hardware stream" else "Port open and accepting stream"
                                                 )
                                             } else {
@@ -518,7 +523,7 @@ class AddPrintersActivity : ComponentActivity() {
                                                     summaryTitle = "IPP Probe Failed",
                                                     attemptedHost = cleanHost,
                                                     attemptedPort = port,
-                                                    errorMessage = "No valid IPP response received at ${candidate.ippHttpUrl()}. Verify that IPP printing is enabled in the printer's network settings."
+                                                    errorMessage = "No valid IPP response received at ${candidate.ippHttpUrl()}. Verify IPP printing is enabled in the printer's network settings."
                                                 )
                                             }
                                         }
@@ -539,10 +544,11 @@ class AddPrintersActivity : ComponentActivity() {
                             }
                         )
 
-                        // Save Printer Button
-                        Button(
+                        StudioPrimaryButton(
+                            label = "Save Printer",
+                            enabled = host.isNotBlank() && !portInvalid,
                             onClick = {
-                                val validated = resolveValidatedInputs() ?: return@Button
+                                val validated = resolveValidatedInputs() ?: return@StudioPrimaryButton
                                 val (cleanHost, port, cleanPath) = validated
                                 val displayName = customName.trim().ifBlank { "Printer ($cleanHost)" }
                                 val printer = DiscoveredPrinter(
@@ -559,138 +565,95 @@ class AddPrintersActivity : ComponentActivity() {
                                 savedList = PrinterStore.loadManualPrinters(this@AddPrintersActivity)
                                 onSaved()
                             },
-                            enabled = host.isNotBlank() && !portInvalid,
-                            shape = RoundedCornerShape(StudioPalette.ControlRadius),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = StudioPalette.AccentPress,
-                                disabledContainerColor = StudioPalette.Hairline,
-                                disabledContentColor = StudioPalette.InkMuted
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .pressDamp()
-                        ) {
-                            Text(
-                                text = "Save Printer",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1
-                            )
-                        }
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
             }
 
-            // Saved LAN Printers Inset List
+            // Saved LAN Printers List
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
+                StudioSectionLabel(
                     text = "Saved LAN Printers",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = StudioPalette.InkPrimary
+                    trailing = if (savedList.isNotEmpty()) {
+                        {
+                            StudioStatusBadge(
+                                text = "${savedList.size} Saved",
+                                tone = StudioBadgeTone.Neutral,
+                                leadingDot = false
+                            )
+                        }
+                    } else null
                 )
 
                 if (savedList.isEmpty()) {
-                    Surface(
-                        shape = RoundedCornerShape(StudioPalette.CardRadius),
-                        color = StudioPalette.SheetSurface,
-                        border = BorderStroke(1.dp, StudioPalette.Hairline),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(20.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier.fillMaxWidth(),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                StudioIcons.Printer(tint = StudioPalette.InkMuted, size = 24.dp)
-                            }
-                            Text(
-                                text = "No Manually Added Printers",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = StudioPalette.InkPrimary,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Text(
-                                text = "Printers discovered automatically on your Wi-Fi network appear directly on the main studio screen.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = StudioPalette.InkMuted,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
+                    StudioCard(contentPadding = PaddingValues(0.dp)) {
+                        StudioEmptyState(
+                            title = "No Manually Added Printers",
+                            message = "Printers discovered automatically on your Wi-Fi network appear directly on the main studio screen.",
+                            icon = { tint -> StudioIcons.Printer(tint = tint, size = 20.dp) }
+                        )
                     }
                 } else {
                     savedList.forEach { saved ->
-                        Surface(
-                            shape = RoundedCornerShape(StudioPalette.CardRadius),
-                            color = StudioPalette.SheetSurface,
-                            border = BorderStroke(1.dp, StudioPalette.Hairline),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
+                        StudioCard(contentPadding = PaddingValues(horizontal = 14.dp, vertical = StudioSpacing.md)) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(
                                     modifier = Modifier.weight(1f),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(StudioSpacing.md)
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(36.dp)
-                                            .background(StudioPalette.MatteWell, RoundedCornerShape(StudioPalette.BadgeRadius)),
+                                            .size(38.dp)
+                                            .background(palette.matteWell, RoundedCornerShape(StudioPalette.BadgeRadius)),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        StudioIcons.Printer(tint = StudioPalette.InkPrimary, size = 18.dp)
+                                        StudioIcons.Printer(tint = palette.inkPrimary, size = 18.dp)
                                     }
 
                                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(
                                             text = saved.name,
                                             style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = StudioPalette.InkPrimary,
+                                            color = palette.inkPrimary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
                                             text = "${formatHostPort(saved.host, saved.port)} • ${saved.transport.label}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = StudioPalette.InkMuted
+                                            style = MaterialTheme.typography.labelSmall.tabular(),
+                                            color = palette.inkMuted
                                         )
                                     }
                                 }
 
                                 Surface(
                                     shape = RoundedCornerShape(StudioPalette.BadgeRadius),
-                                    color = StudioPalette.AlertVenetianSoft,
-                                    border = BorderStroke(1.dp, StudioPalette.AlertVenetian.copy(alpha = 0.3f)),
+                                    color = palette.alertVenetianSoft,
+                                    border = BorderStroke(1.dp, palette.alertVenetian.copy(alpha = 0.35f)),
                                     modifier = Modifier
+                                        .defaultMinSize(minWidth = StudioSpacing.MinTouchTarget, minHeight = StudioSpacing.MinTouchTarget)
                                         .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
-                                        .pressDamp()
-                                        .clickable(role = Role.Button) {
-                                            StudioHaptics.tick(haptic)
+                                        .bouncyClickable(role = Role.Button) {
                                             PrinterStore.removeManualPrinter(this@AddPrintersActivity, saved)
                                             savedList = PrinterStore.loadManualPrinters(this@AddPrintersActivity)
                                         }
                                 ) {
-                                    Text(
-                                        text = "Remove",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = StudioPalette.AlertVenetian,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                    )
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = StudioSpacing.md, vertical = 10.dp)
+                                    ) {
+                                        Text(
+                                            text = "Remove",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = palette.alertVenetian
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -698,7 +661,55 @@ class AddPrintersActivity : ComponentActivity() {
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(StudioSpacing.lg))
+        }
+    }
+
+    @Composable
+    private fun ProtocolChip(
+        title: String,
+        badge: String,
+        selected: Boolean,
+        onClick: () -> Unit
+    ) {
+        val palette = StudioPalette.current
+        val reducedMotion = isReducedMotion()
+        val bgColor by animateColorAsState(
+            targetValue = if (selected) palette.accentPressSoft else palette.matteWell,
+            animationSpec = if (reducedMotion) snap() else tween(StudioMotion.QuickDurationMs),
+            label = "protocolBg"
+        )
+        val borderColor by animateColorAsState(
+            targetValue = if (selected) palette.accentPress else palette.hairline,
+            animationSpec = if (reducedMotion) snap() else tween(StudioMotion.QuickDurationMs),
+            label = "protocolBorder"
+        )
+
+        Surface(
+            shape = RoundedCornerShape(StudioPalette.ControlRadius),
+            color = bgColor,
+            border = BorderStroke(1.dp, borderColor),
+            modifier = Modifier
+                .defaultMinSize(minWidth = StudioSpacing.MinTouchTarget, minHeight = StudioSpacing.MinTouchTarget)
+                .clip(RoundedCornerShape(StudioPalette.ControlRadius))
+                .bouncyClickable(role = Role.Tab, onClick = onClick)
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                    color = if (selected) palette.accentPressInk else palette.inkPrimary
+                )
+                Text(
+                    text = badge,
+                    style = MaterialTheme.typography.labelSmall.tabular(),
+                    color = if (selected) palette.accentPressInk else palette.inkMuted
+                )
+            }
         }
     }
 
@@ -709,16 +720,23 @@ class AddPrintersActivity : ComponentActivity() {
         modifier: Modifier = Modifier,
         onClick: () -> Unit
     ) {
-        val infiniteTransition = rememberInfiniteTransition(label = "probeSweep")
-        val sweepAlpha by infiniteTransition.animateFloat(
-            initialValue = 0.35f,
-            targetValue = 1.0f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(650, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "sweepAlpha"
-        )
+        val palette = StudioPalette.current
+        val reducedMotion = isReducedMotion()
+        val sweepAlpha = if (probing && !reducedMotion) {
+            val infiniteTransition = rememberInfiniteTransition(label = "probeSweep")
+            val animated by infiniteTransition.animateFloat(
+                initialValue = 0.4f,
+                targetValue = 1.0f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(650, easing = LinearEasing),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "sweepAlpha"
+            )
+            animated
+        } else {
+            1.0f
+        }
 
         OutlinedButton(
             onClick = onClick,
@@ -726,37 +744,42 @@ class AddPrintersActivity : ComponentActivity() {
             shape = RoundedCornerShape(StudioPalette.ControlRadius),
             border = BorderStroke(
                 1.dp,
-                if (probing) StudioPalette.AccentPress.copy(alpha = sweepAlpha) else StudioPalette.Hairline
+                if (probing) palette.accentPress.copy(alpha = sweepAlpha) else palette.hairline
             ),
             colors = ButtonDefaults.outlinedButtonColors(
-                contentColor = StudioPalette.InkPrimary,
-                disabledContentColor = StudioPalette.InkSubtle
+                contentColor = palette.inkPrimary,
+                disabledContentColor = palette.inkSubtle
             ),
-            modifier = modifier.pressDamp()
+            contentPadding = PaddingValues(horizontal = StudioSpacing.md, vertical = 10.dp),
+            modifier = modifier
+                .defaultMinSize(minWidth = StudioSpacing.MinTouchTarget, minHeight = 48.dp)
+                .pressDamp()
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
             ) {
                 if (probing) {
                     Box(
                         modifier = Modifier
-                            .size(10.dp)
-                            .background(StudioPalette.AccentPress.copy(alpha = sweepAlpha), CircleShape)
+                            .size(8.dp)
+                            .background(palette.accentPress.copy(alpha = sweepAlpha), CircleShape)
                     )
                     Text(
                         text = "Probing...",
                         style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1
                     )
                 } else {
-                    StudioIcons.RadarScan(tint = StudioPalette.InkPrimary, size = 16.dp)
+                    StudioIcons.RadarScan(
+                        tint = if (enabled) palette.inkPrimary else palette.inkSubtle,
+                        size = 16.dp
+                    )
                     Text(
                         text = "Test Connection",
                         style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -765,9 +788,10 @@ class AddPrintersActivity : ComponentActivity() {
 
     @Composable
     private fun DiagnosticResultCard(result: ProbeDiagnosticResult) {
-        val containerColor = if (result.success) StudioPalette.ReadyPineSoft else StudioPalette.AlertVenetianSoft
-        val outlineColor = if (result.success) StudioPalette.ReadyPine.copy(alpha = 0.4f) else StudioPalette.AlertVenetian.copy(alpha = 0.4f)
-        val primaryAccent = if (result.success) StudioPalette.ReadyPine else StudioPalette.AlertVenetian
+        val palette = StudioPalette.current
+        val containerColor = if (result.success) palette.readyPineSoft else palette.alertVenetianSoft
+        val primaryAccent = if (result.success) palette.readyPine else palette.alertVenetian
+        val outlineColor = primaryAccent.copy(alpha = 0.4f)
 
         Surface(
             shape = RoundedCornerShape(StudioPalette.CardRadius),
@@ -785,7 +809,7 @@ class AddPrintersActivity : ComponentActivity() {
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(28.dp)
+                            .size(30.dp)
                             .background(primaryAccent.copy(alpha = 0.15f), RoundedCornerShape(StudioPalette.BadgeRadius)),
                         contentAlignment = Alignment.Center
                     ) {
@@ -796,19 +820,24 @@ class AddPrintersActivity : ComponentActivity() {
                         }
                     }
 
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = result.summaryTitle,
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
                             color = primaryAccent
                         )
                         Text(
                             text = "${result.attemptedHost}:${result.attemptedPort}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = StudioPalette.InkMuted
+                            style = MaterialTheme.typography.labelSmall.tabular(),
+                            color = palette.inkMuted
                         )
                     }
+
+                    StudioStatusBadge(
+                        text = if (result.success) "Verified" else "Unreachable",
+                        tone = if (result.success) StudioBadgeTone.Ready else StudioBadgeTone.Alert,
+                        leadingDot = false
+                    )
                 }
 
                 HorizontalDivider(color = outlineColor)
@@ -829,25 +858,24 @@ class AddPrintersActivity : ComponentActivity() {
                         }
                     }
                 } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(StudioSpacing.sm)) {
                         if (!result.errorMessage.isNullOrBlank()) {
                             Text(
                                 text = result.errorMessage,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = StudioPalette.InkPrimary
+                                color = palette.inkPrimary
                             )
                         }
 
                         Text(
-                            text = "Troubleshooting Checklist:",
+                            text = "Troubleshooting Checklist",
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
                             color = primaryAccent
                         )
 
                         DiagnosticHintItem("Verify the printer is powered on and joined to this Wi-Fi network.")
                         DiagnosticHintItem("Check that your Android device is on the same local subnet (no AP isolation).")
-                        DiagnosticHintItem("Ensure port ${result.attemptedPort} is open and not blocked by local router rules.")
+                        DiagnosticHintItem("Ensure port ${result.attemptedPort} is open and not blocked by router rules.")
                         DiagnosticHintItem("If using a .local name, try the numeric IPv4 address directly.")
                     }
                 }
@@ -857,6 +885,7 @@ class AddPrintersActivity : ComponentActivity() {
 
     @Composable
     private fun DiagnosticMetricRow(label: String, value: String) {
+        val palette = StudioPalette.current
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -865,14 +894,14 @@ class AddPrintersActivity : ComponentActivity() {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                color = StudioPalette.InkMuted,
+                color = palette.inkMuted,
                 modifier = Modifier.weight(0.38f)
             )
             Text(
                 text = value,
                 style = MaterialTheme.typography.bodySmall,
                 fontWeight = FontWeight.Medium,
-                color = StudioPalette.InkPrimary,
+                color = palette.inkPrimary,
                 textAlign = TextAlign.End,
                 modifier = Modifier.weight(0.62f)
             )
@@ -881,20 +910,21 @@ class AddPrintersActivity : ComponentActivity() {
 
     @Composable
     private fun DiagnosticHintItem(hint: String) {
+        val palette = StudioPalette.current
         Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm),
             verticalAlignment = Alignment.Top
         ) {
             Box(
                 modifier = Modifier
                     .padding(top = 6.dp)
                     .size(5.dp)
-                    .background(StudioPalette.AlertVenetian, CircleShape)
+                    .background(palette.alertVenetian, CircleShape)
             )
             Text(
                 text = hint,
                 style = MaterialTheme.typography.bodySmall,
-                color = StudioPalette.InkMuted
+                color = palette.inkMuted
             )
         }
     }
@@ -910,8 +940,13 @@ class AddPrintersActivity : ComponentActivity() {
         internal fun defaultPortFor(transport: PrinterTransport): Int = when (transport) {
             PrinterTransport.IPP -> 631
             PrinterTransport.IPPS -> 443
-            PrinterTransport.RAW_ESCPR -> 9100
-            PrinterTransport.USB_ESCPR -> 0
+            PrinterTransport.RAW_ESCPR,
+            PrinterTransport.RAW_PCL,
+            PrinterTransport.RAW_POSTSCRIPT -> 9100
+            PrinterTransport.USB_ESCPR,
+            PrinterTransport.USB_PCL,
+            PrinterTransport.USB_POSTSCRIPT,
+            PrinterTransport.BT_ESCPOS -> 0
         }
 
         internal fun parsePrinterInput(
@@ -946,7 +981,6 @@ class AddPrintersActivity : ComponentActivity() {
                 }
             }
 
-            // Bracketed IPv6 literal, optionally with :port (e.g. "[fe80::1]:631" or "[2001:db8::1]")
             if (trimmed.startsWith("[")) {
                 val closeIdx = trimmed.indexOf(']')
                 if (closeIdx > 1) {
@@ -961,7 +995,6 @@ class AddPrintersActivity : ComponentActivity() {
                 }
             }
 
-            // Single-colon host:port (do not split bare IPv6 which has >= 2 colons)
             if (trimmed.count { it == ':' } == 1) {
                 val sep = trimmed.indexOf(':')
                 val hostPart = trimmed.substring(0, sep)

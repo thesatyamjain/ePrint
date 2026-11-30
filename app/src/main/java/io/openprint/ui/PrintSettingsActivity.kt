@@ -5,12 +5,20 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -20,12 +28,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -34,7 +42,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,7 +54,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.openprint.engine.discovery.PrinterStore
@@ -55,18 +61,26 @@ import io.openprint.engine.model.ColorMode
 import io.openprint.engine.model.DuplexMode
 import io.openprint.engine.model.PaperSize
 import io.openprint.ui.theme.OpenPrintTheme
+import io.openprint.ui.theme.StudioBadgeTone
+import io.openprint.ui.theme.StudioCard
+import io.openprint.ui.theme.StudioChoiceChip
 import io.openprint.ui.theme.StudioHaptics
 import io.openprint.ui.theme.StudioIcons
+import io.openprint.ui.theme.StudioMotion
 import io.openprint.ui.theme.StudioPalette
+import io.openprint.ui.theme.StudioSectionLabel
+import io.openprint.ui.theme.StudioSegmentedControl
+import io.openprint.ui.theme.StudioSpacing
+import io.openprint.ui.theme.StudioStatusBadge
 import io.openprint.ui.theme.bouncyClickable
+import io.openprint.ui.theme.dialogEntrance
 import io.openprint.ui.theme.enableStudioEdgeToEdge
+import io.openprint.ui.theme.isReducedMotion
 import io.openprint.ui.theme.pressDamp
 
 /**
- * Design Read: Warm tactile editorial canvas with inset-grouped cards, geometric badge icons,
- * crisp hairline dividers, and responsive haptic toggles.
- *
- * Linked cleanly from Android PrintService (@xml/printservice) and from the OpenPrint Studio header.
+ * Design Read: Apple HIG inset-grouped settings canvas with >=44dp touch targets,
+ * crisp hairline dividers, and full light/dark WCAG AA contrast via StudioPalette.current.
  */
 class PrintSettingsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -82,6 +96,9 @@ class PrintSettingsActivity : ComponentActivity() {
     @Composable
     private fun SettingsScreen() {
         val haptic = LocalHapticFeedback.current
+        val palette = StudioPalette.current
+        val reducedMotion = isReducedMotion()
+
         var snmpEnabled by remember { mutableStateOf(PrinterStore.isSnmpDiscoveryEnabled(this@PrintSettingsActivity)) }
         var escprFallback by remember { mutableStateOf(PrinterStore.isEscprFallbackEnabled(this@PrintSettingsActivity)) }
         var lastPrinterName by remember { mutableStateOf(PrinterStore.getLastSelectedPrinterName(this@PrintSettingsActivity)) }
@@ -93,149 +110,139 @@ class PrintSettingsActivity : ComponentActivity() {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(StudioPalette.PaperCanvas)
+                .background(palette.paperCanvas)
                 .safeDrawingPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(horizontal = 20.dp, vertical = StudioSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(StudioSpacing.lg)
         ) {
-            // Top Navigation Bar
+            // Top Navigation Bar (>=44dp touch target)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
+                    .defaultMinSize(minWidth = StudioSpacing.MinTouchTarget, minHeight = StudioSpacing.MinTouchTarget)
                     .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
-                    .pressDamp()
-                    .clickable(role = Role.Button) {
-                        StudioHaptics.tick(haptic)
-                        finish()
-                    }
-                    .padding(horizontal = 4.dp, vertical = 8.dp)
+                    .bouncyClickable(role = Role.Button) { finish() }
+                    .padding(horizontal = StudioSpacing.sm, vertical = 10.dp)
             ) {
-                StudioIcons.Chevron(tint = StudioPalette.InkPrimary, pointRight = false, size = 18.dp)
+                StudioIcons.Chevron(tint = palette.inkPrimary, pointRight = false, size = 18.dp)
                 Text(
                     text = "Back",
                     style = MaterialTheme.typography.labelMedium,
-                    color = StudioPalette.InkPrimary
+                    color = palette.inkPrimary
                 )
             }
 
             // Screen Header
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(StudioSpacing.xs)) {
                 Text(
                     text = "Settings",
                     style = MaterialTheme.typography.headlineLarge,
-                    color = StudioPalette.InkPrimary
+                    color = palette.inkPrimary
                 )
                 Text(
                     text = "Printing defaults, discovery protocols, and system integration.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = StudioPalette.InkMuted
+                    color = palette.inkMuted
                 )
             }
 
-            if (resetNotification != null) {
-                Surface(
-                    shape = RoundedCornerShape(StudioPalette.ControlRadius),
-                    color = StudioPalette.ReadyPineSoft,
-                    border = BorderStroke(1.dp, StudioPalette.ReadyPine.copy(alpha = 0.3f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+            AnimatedVisibility(
+                visible = resetNotification != null,
+                enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(StudioMotion.QuickDurationMs)) + expandVertically(),
+                exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(StudioMotion.QuickDurationMs)) + shrinkVertically()
+            ) {
+                resetNotification?.let { notice ->
+                    Surface(
+                        shape = RoundedCornerShape(StudioPalette.ControlRadius),
+                        color = palette.readyPineSoft,
+                        border = BorderStroke(1.dp, palette.readyPine.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        StudioIcons.Checkmark(tint = StudioPalette.ReadyPine, size = 16.dp)
-                        Text(
-                            text = resetNotification.orEmpty(),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = StudioPalette.ReadyPine
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = StudioSpacing.md),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            StudioIcons.Checkmark(tint = palette.readyPine, size = 16.dp)
+                            Text(
+                                text = notice,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (palette.isDark) palette.inkPrimary else palette.readyPine
+                            )
+                        }
                     }
                 }
             }
 
-            // Card 1: Default Print Setup (Sides, Color, Paper Size)
+            // Group 1: Default Print Setup
             SettingsGroupCard(
-                title = "Default Print Setup",
-                subtitle = "Pre-configured settings applied automatically when preparing new print jobs."
+                sectionLabel = "Default Print Setup",
+                subtitle = "Applied automatically when preparing new print jobs."
             ) {
-                // Preferred destination status
+                // Preferred Printer Row
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(StudioPalette.MatteWell, RoundedCornerShape(StudioPalette.ControlRadius))
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                        .defaultMinSize(minHeight = 52.dp)
+                        .background(palette.matteWell, RoundedCornerShape(StudioPalette.ControlRadius))
+                        .padding(horizontal = StudioSpacing.md, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(StudioSpacing.md)
                 ) {
                     SettingBadgeIcon {
-                        StudioIcons.Printer(tint = StudioPalette.AccentPress, size = 18.dp)
+                        StudioIcons.Printer(tint = palette.accentPress, size = 18.dp)
                     }
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = "Preferred Printer",
                             style = MaterialTheme.typography.labelMedium,
-                            color = StudioPalette.InkMuted
+                            color = palette.inkMuted
                         )
                         Text(
                             text = lastPrinterName ?: lastPrinterHost ?: "Auto-detect nearest printer",
                             style = MaterialTheme.typography.titleMedium,
-                            color = StudioPalette.InkPrimary,
+                            color = palette.inkPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         if (lastPrinterName != null && lastPrinterHost != null && lastPrinterName != lastPrinterHost) {
                             Text(
-                                text = lastPrinterHost!!,
+                                text = lastPrinterHost.orEmpty(),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = StudioPalette.InkMuted,
+                                color = palette.inkMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
+                    StudioStatusBadge(
+                        text = if (lastPrinterName != null || lastPrinterHost != null) "Pinned" else "Auto",
+                        tone = if (lastPrinterName != null || lastPrinterHost != null) StudioBadgeTone.Accent else StudioBadgeTone.Neutral,
+                        leadingDot = false
+                    )
                 }
 
-                HorizontalDivider(color = StudioPalette.Hairline)
+                HorizontalDivider(color = palette.hairline)
 
-                // Paper Size Selector Row
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        SettingBadgeIcon {
-                            StudioIcons.Document(tint = StudioPalette.InkPrimary, size = 16.dp)
-                        }
-                        Column {
-                            Text(
-                                text = "Default Paper Size",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = StudioPalette.InkPrimary
-                            )
-                            Text(
-                                text = "Format for standard unconstrained documents",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = StudioPalette.InkMuted
-                            )
-                        }
-                    }
-
+                // Paper Size Selector Row (>=44dp StudioChoiceChips)
+                SettingSelectorGroup(
+                    icon = { StudioIcons.Document(tint = palette.inkPrimary, size = 16.dp) },
+                    title = "Default Paper Size",
+                    subtitle = "Format for standard documents"
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
                     ) {
                         listOf(PaperSize.A4, PaperSize.LETTER, PaperSize.PHOTO_4X6, PaperSize.A5).forEach { size ->
-                            val selected = defaultOptions.paperSize == size
-                            PillOption(
+                            StudioChoiceChip(
                                 label = size.label,
-                                selected = selected,
+                                selected = defaultOptions.paperSize == size,
                                 modifier = Modifier.weight(1f),
                                 onClick = {
                                     if (defaultOptions.paperSize != size) {
-                                        StudioHaptics.tick(haptic)
                                         val updated = defaultOptions.copy(paperSize = size)
                                         defaultOptions = updated
                                         PrinterStore.saveDefaultPrintOptions(this@PrintSettingsActivity, updated)
@@ -247,97 +254,52 @@ class PrintSettingsActivity : ComponentActivity() {
                     }
                 }
 
-                HorizontalDivider(color = StudioPalette.Hairline)
+                HorizontalDivider(color = palette.hairline)
 
-                // Color Mode Selector Row
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        SettingBadgeIcon {
-                            StudioIcons.Sliders(tint = StudioPalette.InkPrimary, size = 16.dp)
+                // Color Mode Selector Row (StudioSegmentedControl >=44dp)
+                SettingSelectorGroup(
+                    icon = { StudioIcons.Sliders(tint = palette.inkPrimary, size = 16.dp) },
+                    title = "Default Color Mode",
+                    subtitle = "Full color or monochrome black ink"
+                ) {
+                    StudioSegmentedControl(
+                        items = ColorMode.entries,
+                        selectedItem = defaultOptions.colorMode,
+                        labelProvider = { it.label },
+                        onSelect = { mode ->
+                            if (defaultOptions.colorMode != mode) {
+                                val updated = defaultOptions.copy(colorMode = mode)
+                                defaultOptions = updated
+                                PrinterStore.saveDefaultPrintOptions(this@PrintSettingsActivity, updated)
+                                resetNotification = null
+                            }
                         }
-                        Column {
-                            Text(
-                                text = "Default Color Mode",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = StudioPalette.InkPrimary
-                            )
-                            Text(
-                                text = "Color reproduction or monochrome black ink",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = StudioPalette.InkMuted
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        ColorMode.entries.forEach { mode ->
-                            val selected = defaultOptions.colorMode == mode
-                            PillOption(
-                                label = mode.label,
-                                selected = selected,
-                                modifier = Modifier.weight(1f),
-                                onClick = {
-                                    if (defaultOptions.colorMode != mode) {
-                                        StudioHaptics.tick(haptic)
-                                        val updated = defaultOptions.copy(colorMode = mode)
-                                        defaultOptions = updated
-                                        PrinterStore.saveDefaultPrintOptions(this@PrintSettingsActivity, updated)
-                                        resetNotification = null
-                                    }
-                                }
-                            )
-                        }
-                    }
+                    )
                 }
 
-                HorizontalDivider(color = StudioPalette.Hairline)
+                HorizontalDivider(color = palette.hairline)
 
-                // Duplex Sides Selector Row
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        SettingBadgeIcon {
-                            StudioIcons.Document(tint = StudioPalette.InkPrimary, size = 16.dp)
-                        }
-                        Column {
-                            Text(
-                                text = "Default Two-Sided Printing",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = StudioPalette.InkPrimary
-                            )
-                            Text(
-                                text = "Print on both sides of each sheet",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = StudioPalette.InkMuted
-                            )
-                        }
-                    }
-
+                // Duplex Sides Selector Row (>=44dp StudioChoiceChips)
+                SettingSelectorGroup(
+                    icon = { StudioIcons.Document(tint = palette.inkPrimary, size = 16.dp) },
+                    title = "Default Two-Sided Printing",
+                    subtitle = "Print on both sides of each sheet"
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
                     ) {
                         listOf(
                             DuplexMode.SIMPLEX to "1-Sided",
-                            DuplexMode.LONG_EDGE to "2-Sided (Long)",
-                            DuplexMode.SHORT_EDGE to "2-Sided (Short)"
+                            DuplexMode.LONG_EDGE to "2-Sided Long",
+                            DuplexMode.SHORT_EDGE to "2-Sided Short"
                         ).forEach { (mode, label) ->
-                            val selected = defaultOptions.duplexMode == mode
-                            PillOption(
+                            StudioChoiceChip(
                                 label = label,
-                                selected = selected,
+                                selected = defaultOptions.duplexMode == mode,
                                 modifier = Modifier.weight(1f),
                                 onClick = {
                                     if (defaultOptions.duplexMode != mode) {
-                                        StudioHaptics.tick(haptic)
                                         val updated = defaultOptions.copy(duplexMode = mode)
                                         defaultOptions = updated
                                         PrinterStore.saveDefaultPrintOptions(this@PrintSettingsActivity, updated)
@@ -349,12 +311,11 @@ class PrintSettingsActivity : ComponentActivity() {
                     }
                 }
 
-                HorizontalDivider(color = StudioPalette.Hairline)
+                HorizontalDivider(color = palette.hairline)
 
-                // Fit to Printable Page Toggle Row
                 SettingToggleRow(
                     title = "Fit to Printable Margins",
-                    subtitle = "Scales documents inside the printable imageable area to prevent edge clipping.",
+                    subtitle = "Scales documents inside the imageable area to prevent edge clipping.",
                     technicalNote = "Safe margins: 4.2mm",
                     checked = defaultOptions.fitToPage,
                     onCheckedChange = { checked ->
@@ -367,18 +328,17 @@ class PrintSettingsActivity : ComponentActivity() {
                 )
             }
 
-            // Card 2: Discovery & Hardware Protocols
+            // Group 2: Connection & Network
             SettingsGroupCard(
-                title = "Connection & Network",
-                subtitle = "How the app finds and connects to printers on your network."
+                sectionLabel = "Connection & Network",
+                subtitle = "How OpenPrint discovers and communicates with network printers."
             ) {
-                // SNMP Deep Search
                 SettingToggleRow(
                     title = "Extended Wi-Fi Search (SNMP)",
-                    subtitle = "Finds printers that don't appear in standard Wi-Fi discovery.",
+                    subtitle = "Finds printers that do not advertise via standard mDNS.",
                     technicalNote = "Network broadcast probe (port 161)",
                     badgeIcon = {
-                        StudioIcons.RadarScan(tint = StudioPalette.AccentPress, size = 18.dp)
+                        StudioIcons.RadarScan(tint = palette.accentPress, size = 18.dp)
                     },
                     checked = snmpEnabled,
                     onCheckedChange = { checked ->
@@ -388,15 +348,14 @@ class PrintSettingsActivity : ComponentActivity() {
                     }
                 )
 
-                HorizontalDivider(color = StudioPalette.Hairline)
+                HorizontalDivider(color = palette.hairline)
 
-                // ESC/P-R Direct Fallback
                 SettingToggleRow(
                     title = "Direct Print Fallback",
-                    subtitle = "Automatically retries using a direct connection if standard printing fails.",
+                    subtitle = "Retries via direct socket stream if standard IPP printing fails.",
                     technicalNote = "Direct socket fallback",
                     badgeIcon = {
-                        StudioIcons.Chip(tint = StudioPalette.AccentPress, size = 18.dp)
+                        StudioIcons.Chip(tint = palette.accentPress, size = 18.dp)
                     },
                     checked = escprFallback,
                     onCheckedChange = { checked ->
@@ -406,103 +365,58 @@ class PrintSettingsActivity : ComponentActivity() {
                     }
                 )
 
-                HorizontalDivider(color = StudioPalette.Hairline)
+                HorizontalDivider(color = palette.hairline)
 
-                // Manual Setup Navigation Row
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(StudioPalette.ControlRadius))
-                        .pressDamp()
-                        .clickable(role = Role.Button) {
-                            StudioHaptics.tick(haptic)
-                            startActivity(Intent(this@PrintSettingsActivity, AddPrintersActivity::class.java))
-                        }
-                        .padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    SettingBadgeIcon {
-                        StudioIcons.Plus(tint = StudioPalette.InkPrimary, size = 16.dp)
+                SettingsNavigationRow(
+                    title = "Add Printer Manually",
+                    subtitle = "Connect directly using an IP address or hostname",
+                    badgeIcon = { StudioIcons.Plus(tint = palette.inkPrimary, size = 16.dp) },
+                    onClick = {
+                        startActivity(Intent(this@PrintSettingsActivity, AddPrintersActivity::class.java))
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Add Printer Manually",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = StudioPalette.InkPrimary
-                        )
-                        Text(
-                            text = "Connect directly using the printer's IP address or hostname",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = StudioPalette.InkMuted
-                        )
-                    }
-                    StudioIcons.Chevron(tint = StudioPalette.InkMuted, pointRight = true, size = 16.dp)
-                }
+                )
             }
 
-            // Card 3: Android System Print Service Bridge
+            // Group 3: Android System Print Service
             SettingsGroupCard(
-                title = "Android System Print Service",
-                subtitle = "Print directly from Chrome, Google Drive, WhatsApp, Files, and Photos."
+                sectionLabel = "Android System Print Service",
+                subtitle = "Print directly from Chrome, Drive, Files, and Photos."
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(StudioPalette.ControlRadius))
-                        .pressDamp()
-                        .clickable(role = Role.Button) {
-                            StudioHaptics.tick(haptic)
-                            runCatching { startActivity(Intent(Settings.ACTION_PRINT_SETTINGS)) }
-                                .onFailure { runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) } }
-                        }
-                        .padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    SettingBadgeIcon {
-                        StudioIcons.ExternalLink(tint = StudioPalette.AccentPress, size = 16.dp)
+                SettingsNavigationRow(
+                    title = "System Print Services",
+                    subtitle = "Ensure OpenPrint PrintService is toggled On in Android settings.",
+                    badgeIcon = { StudioIcons.ExternalLink(tint = palette.accentPress, size = 16.dp) },
+                    onClick = {
+                        runCatching { startActivity(Intent(Settings.ACTION_PRINT_SETTINGS)) }
+                            .onFailure { runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) } }
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "System Print Services",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = StudioPalette.InkPrimary
-                        )
-                        Text(
-                            text = "Ensure OpenPrint PrintService is toggled On in Android system settings.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = StudioPalette.InkMuted
-                        )
-                    }
-                    StudioIcons.Chevron(tint = StudioPalette.InkMuted, pointRight = true, size = 16.dp)
-                }
+                )
             }
 
-            // Card 4: Reset & Storage (Destructive Action with Confirmation Dialog)
+            // Group 4: Reset & Storage
             SettingsGroupCard(
-                title = "Reset & Storage",
-                subtitle = "Manage cached equipment parameters and restore factory settings.",
-                borderColor = StudioPalette.AlertVenetian.copy(alpha = 0.25f)
+                sectionLabel = "Reset & Storage",
+                subtitle = "Manage cached preferences and restore factory defaults.",
+                borderColor = palette.alertVenetian.copy(alpha = 0.3f)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(StudioSpacing.md),
                     verticalAlignment = Alignment.Top
                 ) {
-                    SettingBadgeIcon(containerColor = StudioPalette.AlertVenetianSoft) {
-                        StudioIcons.AlertTriangle(tint = StudioPalette.AlertVenetian, size = 16.dp)
+                    SettingBadgeIcon(containerColor = palette.alertVenetianSoft) {
+                        StudioIcons.AlertTriangle(tint = palette.alertVenetian, size = 16.dp)
                     }
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(StudioSpacing.xs)) {
                         Text(
                             text = "Reset All Print Preferences",
                             style = MaterialTheme.typography.titleMedium,
-                            color = StudioPalette.AlertVenetian
+                            color = palette.alertVenetian
                         )
                         Text(
-                            text = "Restores default paper size (A4), color mode (Color), duplex (1-Sided), and clears your preferred printer memory. Manually saved IP entries are preserved.",
+                            text = "Restores default paper size (A4), color mode (Color), duplex (1-Sided), and clears your preferred printer. Manually saved IP printers are preserved.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = StudioPalette.InkMuted
+                            color = palette.inkMuted
                         )
                     }
                 }
@@ -513,19 +427,21 @@ class PrintSettingsActivity : ComponentActivity() {
                         showResetDialog = true
                     },
                     shape = RoundedCornerShape(StudioPalette.ControlRadius),
-                    border = BorderStroke(1.dp, StudioPalette.AlertVenetian),
+                    border = BorderStroke(1.dp, palette.alertVenetian),
                     colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = StudioPalette.AlertVenetian
+                        contentColor = palette.alertVenetian
                     ),
+                    contentPadding = PaddingValues(horizontal = StudioSpacing.lg, vertical = StudioSpacing.md),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .defaultMinSize(minWidth = StudioSpacing.MinTouchTarget, minHeight = 48.dp)
                         .pressDamp()
                 ) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        StudioIcons.Reset(tint = StudioPalette.AlertVenetian, size = 15.dp)
+                        StudioIcons.Reset(tint = palette.alertVenetian, size = 15.dp)
                         Text(
                             text = "Reset to Standard Defaults",
                             style = MaterialTheme.typography.labelMedium,
@@ -535,61 +451,66 @@ class PrintSettingsActivity : ComponentActivity() {
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(StudioSpacing.lg))
         }
 
-        // Reset Confirmation Dialog
         if (showResetDialog) {
             AlertDialog(
                 onDismissRequest = { showResetDialog = false },
-                containerColor = StudioPalette.SheetSurface,
-                titleContentColor = StudioPalette.InkPrimary,
-                textContentColor = StudioPalette.InkMuted,
+                containerColor = palette.sheetSurface,
+                titleContentColor = palette.inkPrimary,
+                textContentColor = palette.inkMuted,
                 shape = RoundedCornerShape(StudioPalette.CardRadius),
+                modifier = Modifier.dialogEntrance(),
                 title = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        StudioIcons.AlertTriangle(tint = StudioPalette.AlertVenetian, size = 20.dp)
+                        StudioIcons.AlertTriangle(tint = palette.alertVenetian, size = 20.dp)
                         Text(
                             text = "Reset Preferences?",
                             style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
+                            color = palette.inkPrimary
                         )
                     }
                 },
                 text = {
                     Text(
-                        text = "Are you sure you want to reset all print options back to factory defaults (A4, Color, One-sided) and clear your preferred printer? This cannot be undone.",
-                        style = MaterialTheme.typography.bodyMedium
+                        text = "Are you sure you want to reset all print options back to factory defaults (A4, Color, 1-Sided) and clear your preferred printer?",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.inkMuted
                     )
                 },
                 confirmButton = {
-                    TextButton(
+                    Button(
                         onClick = {
                             StudioHaptics.impact(haptic)
                             PrinterStore.resetDefaultPreferences(this@PrintSettingsActivity)
                             lastPrinterName = null
                             lastPrinterHost = null
                             defaultOptions = PrinterStore.loadDefaultPrintOptions(this@PrintSettingsActivity)
-                            resetNotification = "Preferences successfully restored to factory defaults."
+                            resetNotification = "Preferences restored to factory defaults."
                             showResetDialog = false
-                        }
+                        },
+                        shape = RoundedCornerShape(StudioPalette.ControlRadius),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.alertVenetian,
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier.defaultMinSize(minWidth = StudioSpacing.MinTouchTarget, minHeight = StudioSpacing.MinTouchTarget)
                     ) {
-                        Text(
-                            text = "Reset Everything",
-                            color = StudioPalette.AlertVenetian,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Text("Reset Everything", fontWeight = FontWeight.Bold)
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showResetDialog = false }) {
-                        Text(
-                            text = "Cancel",
-                            color = StudioPalette.InkPrimary
-                        )
+                    OutlinedButton(
+                        onClick = { showResetDialog = false },
+                        shape = RoundedCornerShape(StudioPalette.ControlRadius),
+                        border = BorderStroke(1.dp, palette.hairline),
+                        modifier = Modifier.defaultMinSize(minWidth = StudioSpacing.MinTouchTarget, minHeight = StudioSpacing.MinTouchTarget)
+                    ) {
+                        Text("Cancel", color = palette.inkPrimary)
                     }
                 }
             )
@@ -598,85 +519,114 @@ class PrintSettingsActivity : ComponentActivity() {
 
     @Composable
     private fun SettingsGroupCard(
-        title: String,
+        sectionLabel: String,
         subtitle: String,
-        borderColor: Color = StudioPalette.Hairline,
+        borderColor: Color? = null,
         content: @Composable () -> Unit
     ) {
-        Surface(
-            shape = RoundedCornerShape(StudioPalette.CardRadius),
-            color = StudioPalette.SheetSurface,
-            border = BorderStroke(1.dp, borderColor),
-            modifier = Modifier.fillMaxWidth()
-        ) {
+        val palette = StudioPalette.current
+        Column(verticalArrangement = Arrangement.spacedBy(StudioSpacing.sm)) {
             Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                modifier = Modifier.padding(horizontal = StudioSpacing.xs),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = StudioPalette.InkPrimary
-                    )
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = StudioPalette.InkMuted
-                    )
+                StudioSectionLabel(text = sectionLabel)
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.inkMuted
+                )
+            }
+            StudioCard(
+                borderColor = borderColor ?: palette.hairline,
+                contentPadding = PaddingValues(StudioSpacing.lg)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    content()
                 }
-                content()
             }
         }
     }
 
     @Composable
-    private fun SettingBadgeIcon(
-        containerColor: Color = StudioPalette.MatteWell,
-        icon: @Composable () -> Unit
+    private fun SettingSelectorGroup(
+        icon: @Composable () -> Unit,
+        title: String,
+        subtitle: String,
+        selector: @Composable () -> Unit
     ) {
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .background(containerColor, RoundedCornerShape(StudioPalette.BadgeRadius)),
-            contentAlignment = Alignment.Center
-        ) {
-            icon()
+        val palette = StudioPalette.current
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(StudioSpacing.md)
+            ) {
+                SettingBadgeIcon(icon = icon)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = palette.inkPrimary
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.inkMuted
+                    )
+                }
+            }
+            selector()
         }
     }
 
     @Composable
-    private fun PillOption(
-        label: String,
-        selected: Boolean,
-        modifier: Modifier = Modifier,
+    private fun SettingsNavigationRow(
+        title: String,
+        subtitle: String,
+        badgeIcon: @Composable () -> Unit,
         onClick: () -> Unit
     ) {
-        Surface(
-            shape = RoundedCornerShape(StudioPalette.ControlRadius),
-            color = if (selected) StudioPalette.AccentPressSoft else StudioPalette.MatteWell,
-            border = BorderStroke(
-                1.dp,
-                if (selected) StudioPalette.AccentPress else StudioPalette.Hairline
-            ),
-            modifier = modifier
+        val palette = StudioPalette.current
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minWidth = StudioSpacing.MinTouchTarget, minHeight = 52.dp)
                 .clip(RoundedCornerShape(StudioPalette.ControlRadius))
-                .pressDamp()
-                .clickable(role = Role.RadioButton, onClick = onClick)
+                .bouncyClickable(role = Role.Button, onClick = onClick)
+                .padding(vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(StudioSpacing.md),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) StudioPalette.AccentPressInk else StudioPalette.InkPrimary,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 10.dp, horizontal = 4.dp)
-            )
+            SettingBadgeIcon(icon = badgeIcon)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = palette.inkPrimary
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.inkMuted
+                )
+            }
+            StudioIcons.Chevron(tint = palette.inkMuted, pointRight = true, size = 16.dp)
+        }
+    }
+
+    @Composable
+    private fun SettingBadgeIcon(
+        containerColor: Color? = null,
+        icon: @Composable () -> Unit
+    ) {
+        val palette = StudioPalette.current
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .background(containerColor ?: palette.matteWell, RoundedCornerShape(StudioPalette.BadgeRadius)),
+            contentAlignment = Alignment.Center
+        ) {
+            icon()
         }
     }
 
@@ -689,37 +639,36 @@ class PrintSettingsActivity : ComponentActivity() {
         checked: Boolean,
         onCheckedChange: (Boolean) -> Unit
     ) {
+        val palette = StudioPalette.current
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 48.dp)
+                .defaultMinSize(minWidth = StudioSpacing.MinTouchTarget, minHeight = 52.dp)
                 .clip(RoundedCornerShape(StudioPalette.ControlRadius))
                 .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
-                .padding(vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(StudioSpacing.md),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (badgeIcon != null) {
-                SettingBadgeIcon {
-                    badgeIcon()
-                }
+                SettingBadgeIcon(icon = badgeIcon)
             }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
-                    color = StudioPalette.InkPrimary
+                    color = palette.inkPrimary
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = StudioPalette.InkMuted
+                    color = palette.inkMuted
                 )
                 if (technicalNote != null) {
                     Text(
                         text = technicalNote,
                         style = MaterialTheme.typography.labelSmall,
-                        color = StudioPalette.InkSubtle
+                        color = palette.inkSubtle
                     )
                 }
             }
@@ -727,11 +676,11 @@ class PrintSettingsActivity : ComponentActivity() {
                 checked = checked,
                 onCheckedChange = null,
                 colors = SwitchDefaults.colors(
-                    checkedThumbColor = StudioPalette.SheetSurface,
-                    checkedTrackColor = StudioPalette.AccentPress,
-                    uncheckedThumbColor = StudioPalette.InkMuted,
-                    uncheckedTrackColor = StudioPalette.MatteWell,
-                    uncheckedBorderColor = StudioPalette.Hairline
+                    checkedThumbColor = palette.sheetSurface,
+                    checkedTrackColor = palette.accentPress,
+                    uncheckedThumbColor = palette.inkMuted,
+                    uncheckedTrackColor = palette.matteWell,
+                    uncheckedBorderColor = palette.hairline
                 )
             )
         }
