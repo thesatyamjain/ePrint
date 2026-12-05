@@ -114,6 +114,22 @@ data class StudioColors(
     val readyPineSoft: Color,
     val alertVenetian: Color,
     val alertVenetianSoft: Color,
+    val scanAccent: Color,
+    val scanAccentSoft: Color,
+    val scanAccentSurface: Color,
+    val scanAccentInk: Color,
+    val scanOnAccent: Color,
+    val platenSurface: Color = Color(0xFF11161C),
+    val platenOverlay: Color = Color(0xB80E141B),
+    val platenOverlayStrong: Color = Color(0xE00E141B),
+    val platenBorder: Color = Color(0x28FFFFFF),
+    val platenBorderStrong: Color = Color(0x38FFFFFF),
+    val platenInk: Color = Color(0xFFD2DCE6),
+    val platenInkMuted: Color = Color(0x78FFFFFF),
+    val platenLaserGlow: Color = Color(0xFFFFD4C4),
+    val platenTickMajor: Color = Color(0x52FFFFFF),
+    val platenTickMinor: Color = Color(0x26FFFFFF),
+    val platenPaperTint: Color = Color(0xFFF6F2EA),
     val isDark: Boolean = false
 )
 
@@ -132,6 +148,11 @@ val StudioLightColors = StudioColors(
     readyPineSoft = Color(0xFFE1EFEA),
     alertVenetian = Color(0xFFA6342A),
     alertVenetianSoft = Color(0xFFF6E3E1),
+    scanAccent = Color(0xFF00838F),
+    scanAccentSoft = Color(0xFFE0F7FA),
+    scanAccentSurface = Color(0xFFEBF7F9),
+    scanAccentInk = Color(0xFF006064),
+    scanOnAccent = Color.White,
     isDark = false
 )
 
@@ -150,6 +171,11 @@ val StudioDarkColors = StudioColors(
     readyPineSoft = Color(0xFF1B362C),
     alertVenetian = Color(0xFFE05A4E),
     alertVenetianSoft = Color(0xFF3D1F1C),
+    scanAccent = Color(0xFF00BCD4),
+    scanAccentSoft = Color(0xFF102830),
+    scanAccentSurface = Color(0xFF14242A),
+    scanAccentInk = Color(0xFF80DEEA),
+    scanOnAccent = Color(0xFF091418),
     isDark = true
 )
 
@@ -177,7 +203,7 @@ object StudioMotion {
     const val StandardDurationMs: Int = 220
 
     fun <T> snappySpring() = spring<T>(
-        dampingRatio = Spring.DampingRatioLowBouncy,
+        dampingRatio = Spring.DampingRatioNoBouncy,
         stiffness = Spring.StiffnessMediumLow
     )
 
@@ -213,10 +239,10 @@ object StudioPalette {
     val AlertVenetian: Color = StudioLightColors.alertVenetian
     val AlertVenetianSoft: Color = StudioLightColors.alertVenetianSoft
 
-    // Stated corner-radius scale: badges 8dp, controls/inputs 10dp, cards 14dp, sheets 20dp, pills 24dp
+    // Stated corner-radius scale: badges 8dp, controls/inputs 8dp, cards 12dp, sheets 20dp, pills 24dp
     val BadgeRadius: Dp = 8.dp
-    val ControlRadius: Dp = 10.dp
-    val CardRadius: Dp = 14.dp
+    val ControlRadius: Dp = 8.dp
+    val CardRadius: Dp = 12.dp
     val SheetRadius: Dp = 20.dp
     val PillRadius: Dp = 24.dp
 
@@ -296,21 +322,21 @@ val DarkStudioColorScheme: ColorScheme get() = StudioDarkColorScheme
 private val StudioTypography = Typography(
     headlineLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 26.sp,
         lineHeight = 28.sp,
         letterSpacing = (-0.5).sp
     ),
     headlineMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 22.sp,
         lineHeight = 26.sp,
         letterSpacing = (-0.35).sp
     ),
     titleLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 18.sp,
         lineHeight = 22.sp,
         letterSpacing = (-0.25).sp
@@ -598,6 +624,7 @@ object PreviewGesturePhysics {
  * on release so physics springs can settle any rubber-banded overscroll.
  */
 suspend fun PointerInputScope.detectZoomPanGestures(
+    canPanSingleFinger: () -> Boolean = { true },
     onGesture: (centroid: Offset, pan: Offset, zoom: Float) -> Unit,
     onGestureEnd: () -> Unit
 ) {
@@ -611,7 +638,8 @@ suspend fun PointerInputScope.detectZoomPanGestures(
         do {
             val event = awaitPointerEvent()
             val canceled = event.changes.any { it.isConsumed }
-            if (!canceled) {
+            val pointerCount = event.changes.count { it.pressed }
+            if (!canceled && (pointerCount >= 2 || canPanSingleFinger())) {
                 val zoomChange = event.calculateZoom()
                 val panChange = event.calculatePan()
                 val centroid = event.calculateCentroid(useCurrent = false)
@@ -758,9 +786,8 @@ fun StudioSectionLabel(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = text.uppercase(),
+            text = text,
             style = MaterialTheme.typography.labelMedium.copy(
-                letterSpacing = 0.9.sp,
                 fontWeight = FontWeight.SemiBold
             ),
             color = c.inkMuted,
@@ -804,7 +831,7 @@ fun StudioCard(
         shape = shape,
         color = containerColor,
         border = BorderStroke(1.dp, borderColor),
-        shadowElevation = if (elevated) (if (c.isDark) 6.dp else 3.dp) else 0.dp,
+        shadowElevation = if (elevated) (if (c.isDark) 6.dp else 4.dp) else 0.dp,
         modifier = modifier
             .fillMaxWidth()
             .then(interactiveModifier)

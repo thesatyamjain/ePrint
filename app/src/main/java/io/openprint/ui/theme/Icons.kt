@@ -23,11 +23,12 @@ object StudioIcons {
         @DrawableRes resId: Int,
         tint: Color,
         modifier: Modifier,
-        size: Dp
+        size: Dp,
+        contentDescription: String? = null
     ) {
         Icon(
             painter = painterResource(id = resId),
-            contentDescription = null,
+            contentDescription = contentDescription,
             tint = tint,
             modifier = modifier.size(size)
         )
