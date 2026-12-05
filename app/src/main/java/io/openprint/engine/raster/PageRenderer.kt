@@ -83,12 +83,13 @@ object PageRenderer {
                 SniffedType.IMAGE -> openImageInfo(staged, displayName, rawMime)
                 SniffedType.TEXT -> openTextInfo(staged, displayName, rawMime)
                 SniffedType.ARCHIVE_OR_OFFICE -> {
-                    if (io.openprint.engine.office.OfficeDocumentConverter.isSupportedOfficeFormat(displayName)) {
+                    val effectiveOfficeName = resolveOfficeFileName(displayName, rawMime)
+                    if (io.openprint.engine.office.OfficeDocumentConverter.isSupportedOfficeFormat(effectiveOfficeName)) {
                         val stageDir = context.cacheDir.resolve(STAGE_DIR_NAME).apply { mkdirs() }
                         val convertedPdf = io.openprint.engine.office.OfficeDocumentConverter.convertOfficeToPdf(
                             inputFile = staged,
                             outputDir = stageDir,
-                            displayName = displayName
+                            displayName = effectiveOfficeName
                         )
                         staged.delete()
                         openPdfInfo(convertedPdf, displayName)
@@ -301,15 +302,21 @@ object PageRenderer {
         }
     }
 
+    private fun resolveOfficeFileName(displayName: String, rawMime: String?): String {
+        if (io.openprint.engine.office.OfficeDocumentConverter.isSupportedOfficeFormat(displayName)) {
+            return displayName
+        }
+        val inferredExt = when (rawMime?.lowercase()) {
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "docx"
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" -> "xlsx"
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation" -> "pptx"
+            else -> null
+        }
+        return if (inferredExt != null) "$displayName.$inferredExt" else displayName
+    }
+
     private fun stageUriToCache(context: Context, uri: Uri): File? {
         val stageDir = File(context.cacheDir, STAGE_DIR_NAME).apply { mkdirs() }
-        val now = System.currentTimeMillis()
-        stageDir.listFiles()?.forEach { old ->
-            if (old.isFile && now - old.lastModified() > 15 * 60_000L) {
-                old.delete()
-            }
-        }
-
         val fileObj = if ("file".equals(uri.scheme, ignoreCase = true)) {
             uri.path?.let { File(it) }?.takeIf { it.isFile && it.canRead() }
         } else null
@@ -319,6 +326,13 @@ object PageRenderer {
             return fileObj
         }
 
+        val now = System.currentTimeMillis()
+        stageDir.listFiles()?.forEach { old ->
+            if (old.isFile && now - old.lastModified() > 2 * 60 * 60_000L) {
+                old.delete()
+            }
+        }
+
         val input: InputStream? = fileObj?.inputStream() ?: openContentInputStream(context.contentResolver, uri)
 
         if (input == null) return null
@@ -326,7 +340,7 @@ object PageRenderer {
         return try {
             input.use { src ->
                 FileOutputStream(dest).use { dst ->
-                    val copied = src.copyTo(dst)
+                    val copied = src.copyTo(dst, bufferSize = 64 * 1024)
                     dst.flush()
                     if (copied <= 0L) {
                         dest.delete()

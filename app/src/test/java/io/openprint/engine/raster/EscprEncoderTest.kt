@@ -1,12 +1,16 @@
 package io.openprint.engine.raster
 
+import io.openprint.engine.PrintCoordinator
 import io.openprint.engine.model.ColorMode
+import io.openprint.engine.model.DiscoveredPrinter
 import io.openprint.engine.model.DuplexMode
 import io.openprint.engine.model.MediaType
 import io.openprint.engine.model.PaperSize
 import io.openprint.engine.model.PaperSource
 import io.openprint.engine.model.PrintJobOptions
 import io.openprint.engine.model.PrintQuality
+import io.openprint.engine.model.PrinterCapabilities
+import io.openprint.engine.model.PrinterTransport
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -332,6 +336,66 @@ class EscprEncoderTest {
         return baos.toByteArray()
     }
 
+    @Test
+    fun skipsBlankWhiteRowsAndTrimsHorizontalMarginsInDsnd() {
+        val w = 20
+        val h = 4
+        val argb = IntArray(w * h) { 0xFFFFFFFF.toInt() }
+        // Only row 2 has printed pixels at x = 6..11
+        for (x in 6..11) {
+            argb[2 * w + x] = 0xFF102030.toInt()
+        }
+
+        val out = ByteArrayOutputStream()
+        EscprEncoder.writePageRasterData(out, w, h, argb, isColor = true, compress = false)
+        val wire = out.toByteArray()
+
+        // Exactly 1 dsnd packet at x=6, y=2, 6 pixels (18 bytes)
+        assertEquals(17 + 18, wire.size)
+        assertEquals(6, readBeShort(wire, 10))
+        assertEquals(2, readBeShort(wire, 12))
+        assertEquals(18, readBeShort(wire, 15))
+
+        val decoded = decodeDsndImage(wire, w, h)
+        assertEquals(0x10, decoded[2][6 * 3].toInt() and 0xFF)
+        assertEquals(0x20, decoded[2][6 * 3 + 1].toInt() and 0xFF)
+        assertEquals(0x30, decoded[2][6 * 3 + 2].toInt() and 0xFF)
+        assertEquals(255, decoded[0][0].toInt() and 0xFF)
+
+        // All-white page emits a single 1-pixel white fallback dsnd at (0, 0)
+        val blankOut = ByteArrayOutputStream()
+        EscprEncoder.writePageRasterData(blankOut, 8, 4, IntArray(32) { 0xFFFFFFFF.toInt() }, isColor = true, compress = false)
+        val blankWire = blankOut.toByteArray()
+        assertEquals(17 + 3, blankWire.size)
+        assertEquals(0, readBeShort(blankWire, 10))
+        assertEquals(0, readBeShort(blankWire, 12))
+        assertEquals(3, readBeShort(blankWire, 15))
+    }
+
+    @Test
+    fun prefersNative360DpiForEpsonPwgRaster() {
+        val epsonCaps = PrinterCapabilities(
+            makeAndModel = "EPSON L3250 Series",
+            pwgRasterResolutionsSupported = listOf(300, 360, 720)
+        )
+        val otherCaps = PrinterCapabilities(
+            makeAndModel = "HP LaserJet Pro",
+            pwgRasterResolutionsSupported = listOf(300, 360, 600)
+        )
+        assertEquals(360, epsonCaps.resolvePwgDpi(300))
+        assertEquals(300, otherCaps.resolvePwgDpi(300))
+    }
+
+    @Test
+    fun resolvesRawPort9100WhenFallingBackFromIppPorts() {
+        val ippPrinter = DiscoveredPrinter("id1", "EPSON L6170", "192.168.1.34", 631, transport = PrinterTransport.IPP)
+        val ippsPrinter = DiscoveredPrinter("id2", "EPSON L6170", "192.168.1.34", 443, transport = PrinterTransport.IPPS)
+        val customRaw = DiscoveredPrinter("id3", "PrintServer", "192.168.1.50", 9101, transport = PrinterTransport.RAW_ESCPR)
+        assertEquals(9100, PrintCoordinator.resolveRawPort(ippPrinter))
+        assertEquals(9100, PrintCoordinator.resolveRawPort(ippsPrinter))
+        assertEquals(9101, PrintCoordinator.resolveRawPort(customRaw))
+    }
+
     private fun headerBytes(opts: PrintJobOptions): ByteArray =
         ByteArrayOutputStream().apply {
             EscprEncoder.writeJobHeader(this, 2976, 4209, opts)
@@ -354,7 +418,7 @@ class EscprEncoderTest {
     }
 
     private fun decodeDsndImage(wire: ByteArray, width: Int, height: Int): Array<ByteArray> {
-        val rows = Array(height) { ByteArray(width * 3) }
+        val rows = Array(height) { ByteArray(width * 3) { 0xFF.toByte() } }
         var pos = 0
         while (pos < wire.size) {
             assertEquals(0x1B, wire[pos].toInt() and 0xFF)

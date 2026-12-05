@@ -190,12 +190,24 @@ object EscprEncoder {
         // (luma replicated to R=G=B for mono), matching FUN_00147480 cmdType=0 (bpp=3).
         val bandRaw = ByteArray(minOf(width, MAX_BAND_PIXELS) * BYTES_PER_PIXEL_RGB24)
         val bandRle = if (compress) ByteArray(bandRaw.size + 4) else ByteArray(0)
+        var emittedAnyBand = false
 
         for (y in 0 until height) {
             val rowOff = y * width
-            var xStart = 0
-            while (xStart < width) {
-                val chunkPx = minOf(width - xStart, MAX_BAND_PIXELS)
+            var firstNonWhiteX = -1
+            var lastNonWhiteX = -1
+            for (x in 0 until width) {
+                if (!isWhitePixel(argbPixels[rowOff + x])) {
+                    if (firstNonWhiteX < 0) firstNonWhiteX = x
+                    lastNonWhiteX = x
+                }
+            }
+            if (firstNonWhiteX < 0) continue
+
+            var xStart = firstNonWhiteX
+            val rowEnd = lastNonWhiteX + 1
+            while (xStart < rowEnd) {
+                val chunkPx = minOf(rowEnd - xStart, MAX_BAND_PIXELS)
                 val rawLen = chunkPx * BYTES_PER_PIXEL_RGB24
                 var di = 0
                 for (i in 0 until chunkPx) {
@@ -225,9 +237,25 @@ object EscprEncoder {
                 } else {
                     writeDsndPacket(out, y = y, x = xStart, payload = bandRaw, payloadLen = rawLen, compressed = false)
                 }
+                emittedAnyBand = true
                 xStart += chunkPx
             }
         }
+        if (!emittedAnyBand) {
+            bandRaw[0] = 0xFF.toByte()
+            bandRaw[1] = 0xFF.toByte()
+            bandRaw[2] = 0xFF.toByte()
+            writeDsndPacket(out, y = 0, x = 0, payload = bandRaw, payloadLen = BYTES_PER_PIXEL_RGB24, compressed = false)
+        }
+    }
+
+    private fun isWhitePixel(argb: Int): Boolean {
+        val a = (argb ushr 24) and 0xFF
+        if (a == 0) return true
+        val r = blendWhite((argb ushr 16) and 0xFF, a)
+        val g = blendWhite((argb ushr 8) and 0xFF, a)
+        val b = blendWhite(argb and 0xFF, a)
+        return r == 255 && g == 255 && b == 255
     }
 
     /**
