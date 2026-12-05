@@ -18,6 +18,7 @@ keystore.properties
 *.log
 step_slice*.txt
 .hallmark/
+.unslop-anything/
 
 # IDE & Editor
 .idea/
