@@ -184,6 +184,12 @@ data class PrinterCapabilities(
 
     fun resolvePwgDpi(preferredDpi: Int): Int {
         if (pwgRasterResolutionsSupported.isEmpty()) return preferredDpi
+        // Epson inkjets use a 360 DPI nozzle grid; prefer 360 over default 300 to avoid firmware resampling.
+        val isEpson = makeAndModel.contains("epson", ignoreCase = true) ||
+            printerName.contains("epson", ignoreCase = true)
+        if (isEpson && preferredDpi == 300 && 360 in pwgRasterResolutionsSupported) {
+            return 360
+        }
         if (preferredDpi in pwgRasterResolutionsSupported) return preferredDpi
         // Pick closest supported DPI, breaking ties in favor of higher sharpness.
         return pwgRasterResolutionsSupported.minWithOrNull(

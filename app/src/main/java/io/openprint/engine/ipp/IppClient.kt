@@ -152,6 +152,7 @@ object IppClient {
             var useMinor = if (prefers2) 0 else 1
             var triedMinimalIpp11PrintJob = false
             var primaryHttpError: IppHttpException? = null
+            var primaryIoError: java.io.IOException? = null
             var result: PrintJobResult? = null
 
             try {
@@ -194,6 +195,11 @@ object IppClient {
                     if (httpErr.httpStatus !in setOf(400, 500)) throw httpErr
                     primaryHttpError = httpErr
                 }
+            } catch (ioErr: java.io.IOException) {
+                if (ioErr is java.net.ConnectException || ioErr is java.net.UnknownHostException) {
+                    throw ioErr
+                }
+                primaryIoError = ioErr
             }
 
             // Retry once on transient server-error-busy (0x0501) after brief backoff
@@ -274,11 +280,12 @@ object IppClient {
             }
 
             val needsCompatRecovery = primaryHttpError != null ||
+                primaryIoError != null ||
                 (result != null && !result.success && result.statusCode in setOf(0x0501, 0x0400, 0x040B, 0x040E))
 
             if (needsCompatRecovery && result?.statusCode != 0x040A) {
                 // Epson EcoTank/AirPrint firmware often handles Create-Job + Send-Document (without fidelity)
-                // cleanly even when Print-Job with bundled job attributes returns HTTP 500/400.
+                // cleanly even when Print-Job with bundled job attributes returns HTTP 500/400 or closes the socket.
                 val allowCreateJob = caps == null ||
                     (caps.supportsOperation(IppCodec.OP_CREATE_JOB) && caps.supportsOperation(IppCodec.OP_SEND_DOCUMENT))
                 if (allowCreateJob) {
@@ -288,8 +295,8 @@ object IppClient {
                             documentFormat = documentFormat,
                             options = effectiveOptions,
                             payloadLength = payloadLength,
-                            preferredMajor = if (primaryHttpError != null) 1 else useMajor,
-                            preferredMinor = if (primaryHttpError != null) 1 else useMinor,
+                            preferredMajor = if (primaryHttpError != null || primaryIoError != null) 1 else useMajor,
+                            preferredMinor = if (primaryHttpError != null || primaryIoError != null) 1 else useMinor,
                             maxCopies = maxCopies,
                             mediaNameOverride = mediaName,
                             supportedJobAttrs = supportedAttrs,
@@ -306,6 +313,8 @@ object IppClient {
 
                 if (!triedMinimalIpp11PrintJob) {
                     try {
+                        val keepSides = effectiveOptions.duplexMode != DuplexMode.SIMPLEX &&
+                            caps?.supportsSides(effectiveOptions.duplexMode.ippValue) != false
                         val minimalRes = submitPrintOnce(
                             printer = printer,
                             documentFormat = documentFormat,
@@ -315,6 +324,7 @@ object IppClient {
                             versionMinor = 1,
                             includeMedia = false,
                             includeColorAndSides = false,
+                            includeSides = keepSides,
                             includeCopies = effectiveOptions.copies > 1,
                             maxCopies = maxCopies,
                             mediaNameOverride = null,
@@ -326,12 +336,14 @@ object IppClient {
                             return@runCatchingCancellable minimalRes
                         }
                     } catch (httpErr: IppHttpException) {
-                        if (primaryHttpError == null) throw httpErr
+                        if (primaryHttpError == null && primaryIoError == null) throw httpErr
+                    } catch (_: java.io.IOException) {
+                        // Fall through to rethrow primaryIoError below
                     }
                 }
             }
 
-            result ?: throw (primaryHttpError ?: IllegalStateException("IPP Print-Job failed"))
+            result ?: throw (primaryHttpError ?: primaryIoError ?: IllegalStateException("IPP Print-Job failed"))
         }
     }
 
@@ -352,12 +364,15 @@ object IppClient {
 
         fun callCreateJob(minimal: Boolean): IppCodec.IppResponse? {
             val reqId = nextRequestId.getAndIncrement()
+            val keepSides = options.duplexMode != DuplexMode.SIMPLEX &&
+                printer.capabilities?.supportsSides(options.duplexMode.ippValue) != false
             val reqBytes = IppCodec.buildCreateJobRequest(
                 requestId = reqId,
                 printerUri = printer.ippPrinterUri(),
                 options = options,
                 includeMedia = !minimal,
                 includeColorAndSides = !minimal,
+                includeSides = !minimal || keepSides,
                 versionMajor = verMajor,
                 versionMinor = verMinor,
                 supportedJobAttrs = if (minimal) emptySet() else supportedJobAttrs,
@@ -437,10 +452,12 @@ object IppClient {
         } else {
             options.colorMode
         }
-        val duplex = if (options.duplexMode != DuplexMode.SIMPLEX && !caps.supportsSides(options.duplexMode.ippValue)) {
-            DuplexMode.SIMPLEX
-        } else {
-            options.duplexMode
+        val duplex = when {
+            options.duplexMode == DuplexMode.SIMPLEX -> DuplexMode.SIMPLEX
+            caps.supportsSides(options.duplexMode.ippValue) -> options.duplexMode
+            caps.duplexSupported && caps.supportsSides(DuplexMode.LONG_EDGE.ippValue) -> DuplexMode.LONG_EDGE
+            caps.duplexSupported && caps.supportsSides(DuplexMode.SHORT_EDGE.ippValue) -> DuplexMode.SHORT_EDGE
+            else -> DuplexMode.SIMPLEX
         }
         return options.copy(colorMode = color, duplexMode = duplex)
     }
@@ -454,6 +471,7 @@ object IppClient {
         versionMinor: Int,
         includeMedia: Boolean,
         includeColorAndSides: Boolean,
+        includeSides: Boolean = includeColorAndSides,
         includeCopies: Boolean,
         maxCopies: Int,
         mediaNameOverride: String?,
@@ -469,6 +487,7 @@ object IppClient {
             options = options,
             includeMedia = includeMedia,
             includeColorAndSides = includeColorAndSides,
+            includeSides = includeSides,
             versionMajor = versionMajor,
             versionMinor = versionMinor,
             supportedJobAttrs = supportedJobAttrs,

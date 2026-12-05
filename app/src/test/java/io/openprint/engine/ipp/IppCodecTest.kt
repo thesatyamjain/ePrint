@@ -410,6 +410,38 @@ class IppCodecTest {
         assertEquals(listOf("auto", "main"), parsedCaps.mediaSourcesSupported)
     }
 
+    @Test
+    fun `minimal fallback requests still preserve sides when includeSides is true`() {
+        val opts = PrintJobOptions(duplexMode = DuplexMode.LONG_EDGE)
+        val createBytes = IppCodec.buildCreateJobRequest(
+            requestId = 90,
+            printerUri = "ipp://192.168.1.34:631/ipp/print",
+            options = opts,
+            includeMedia = false,
+            includeColorAndSides = false,
+            includeSides = true
+        )
+        val createLatin = String(createBytes, StandardCharsets.ISO_8859_1)
+        assertTrue(createLatin.contains("sides"))
+        assertTrue(createLatin.contains("two-sided-long-edge"))
+        assertFalse(createLatin.contains("print-color-mode"))
+        assertFalse(createLatin.contains("print-quality"))
+
+        val printBytes = IppCodec.buildPrintJobHeader(
+            requestId = 91,
+            printerUri = "ipp://192.168.1.34:631/ipp/print",
+            documentFormat = "application/pdf",
+            options = opts,
+            includeMedia = false,
+            includeColorAndSides = false,
+            includeSides = true
+        )
+        val printLatin = String(printBytes, StandardCharsets.ISO_8859_1)
+        assertTrue(printLatin.contains("sides"))
+        assertTrue(printLatin.contains("two-sided-long-edge"))
+        assertFalse(printLatin.contains("print-color-mode"))
+    }
+
     companion object {
         fun buildCapabilitiesResponseBytes(
             requestId: Int,

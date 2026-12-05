@@ -325,10 +325,24 @@ object PrintCoordinator {
             }
         }
 
+        val canTryUrfAfterPwg = WirePlan.IPP_URF !in tried &&
+            !isUnreachableSocketError(lastErr) &&
+            caps?.supportsUrf == true
+        if (WirePlan.IPP_PWG_RASTER in tried && canTryUrfAfterPwg) {
+            onSwitchStatus("PWG-Raster failed; retrying via IPP URF...")
+            lastErr = try {
+                return attempt(WirePlan.IPP_URF)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
+                err
+            }
+        }
+
         val canTryJpegAfterRaster = WirePlan.IPP_JPEG !in tried &&
             !isUnreachableSocketError(lastErr) &&
             (caps == null || caps.supportsJpeg)
-        if (WirePlan.IPP_PWG_RASTER in tried && canTryJpegAfterRaster) {
+        if ((WirePlan.IPP_PWG_RASTER in tried || WirePlan.IPP_URF in tried) && canTryJpegAfterRaster) {
             onSwitchStatus("Retrying via IPP JPEG...")
             lastErr = try {
                 return attempt(WirePlan.IPP_JPEG)
@@ -1582,6 +1596,13 @@ object PrintCoordinator {
         }
     }
 
+    internal fun resolveRawPort(printer: DiscoveredPrinter): Int =
+        if (printer.port in 1..65535 && printer.port !in setOf(80, 443, 631)) {
+            printer.port
+        } else {
+            EscprEncoder.RAW_PORT
+        }
+
     private fun <T> withEscprOutputStream(
         context: Context,
         printer: DiscoveredPrinter,
@@ -1594,7 +1615,7 @@ object PrintCoordinator {
         if (plan == WirePlan.USB_ESCPR || plan == WirePlan.USB_PCL || plan == WirePlan.USB_PS || printer.isUsb) {
             return UsbPrinterTransport.withOutputStream(context, printer, block)
         }
-        val targetPort = printer.port.takeIf { it in 1..65535 } ?: EscprEncoder.RAW_PORT
+        val targetPort = resolveRawPort(printer)
         return Socket().use { socket ->
             socket.connect(InetSocketAddress(printer.host, targetPort), 5000)
             socket.soTimeout = 30000

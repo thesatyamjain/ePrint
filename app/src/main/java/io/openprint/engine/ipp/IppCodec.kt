@@ -197,6 +197,7 @@ object IppCodec {
         options: PrintJobOptions,
         includeMedia: Boolean = true,
         includeColorAndSides: Boolean = true,
+        includeSides: Boolean = includeColorAndSides,
         versionMajor: Int = VERSION_MAJOR,
         versionMinor: Int = VERSION_MINOR,
         supportedJobAttrs: Set<String> = emptySet(),
@@ -212,6 +213,7 @@ object IppCodec {
         options = options,
         includeMedia = includeMedia,
         includeColorAndSides = includeColorAndSides,
+        includeSides = includeSides,
         versionMajor = versionMajor,
         versionMinor = versionMinor,
         supportedJobAttrs = supportedJobAttrs,
@@ -227,6 +229,7 @@ object IppCodec {
         options: PrintJobOptions,
         includeMedia: Boolean = true,
         includeColorAndSides: Boolean = true,
+        includeSides: Boolean = includeColorAndSides,
         versionMajor: Int = VERSION_MAJOR,
         versionMinor: Int = VERSION_MINOR,
         supportedJobAttrs: Set<String> = emptySet(),
@@ -242,6 +245,7 @@ object IppCodec {
         options = options,
         includeMedia = includeMedia,
         includeColorAndSides = includeColorAndSides,
+        includeSides = includeSides,
         versionMajor = versionMajor,
         versionMinor = versionMinor,
         supportedJobAttrs = supportedJobAttrs,
@@ -284,6 +288,7 @@ object IppCodec {
         options: PrintJobOptions,
         includeMedia: Boolean,
         includeColorAndSides: Boolean,
+        includeSides: Boolean,
         versionMajor: Int,
         versionMinor: Int,
         supportedJobAttrs: Set<String>,
@@ -324,7 +329,7 @@ object IppCodec {
             val canMediaSource = includeMedia && !useMediaCol &&
                 options.paperSource != PaperSource.AUTO && attrAllowed("media-source")
             val canColor = includeColorAndSides && attrAllowed("print-color-mode")
-            val canSides = includeColorAndSides && (attrAllowed("sides") || options.duplexMode != DuplexMode.SIMPLEX)
+            val canSides = includeSides && (attrAllowed("sides") || options.duplexMode != DuplexMode.SIMPLEX)
             val canQuality = includeColorAndSides && attrAllowed("print-quality")
 
             if (canCopies || useMediaCol || canMedia || canMediaType || canMediaSource || canColor || canSides || canQuality) {
