@@ -235,7 +235,7 @@ class AddPrintersActivity : ComponentActivity() {
                     .defaultMinSize(minWidth = StudioSpacing.MinTouchTarget, minHeight = StudioSpacing.MinTouchTarget)
                     .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
                     .bouncyClickable(role = Role.Button) { onBack() }
-                    .padding(horizontal = StudioSpacing.sm, vertical = 10.dp)
+                    .padding(horizontal = StudioSpacing.sm, vertical = StudioSpacing.md)
             ) {
                 StudioIcons.Chevron(tint = palette.inkPrimary, pointRight = false, size = 18.dp)
                 Text(
@@ -253,7 +253,7 @@ class AddPrintersActivity : ComponentActivity() {
                     color = palette.inkPrimary
                 )
                 Text(
-                    text = "Connect manually using a static IP address, hostname, or printer URI.",
+                    text = "Connect manually using a static IP address, hostname, or printer URI",
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.inkMuted
                 )
@@ -331,7 +331,7 @@ class AddPrintersActivity : ComponentActivity() {
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(StudioSpacing.md)
                         ) {
                             OutlinedTextField(
                                 value = portText,
@@ -434,7 +434,7 @@ class AddPrintersActivity : ComponentActivity() {
                     // Primary Actions (>=44dp touch targets)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(StudioSpacing.md)
                     ) {
                         ProbeButton(
                             probing = probing,
@@ -572,7 +572,7 @@ class AddPrintersActivity : ComponentActivity() {
             }
 
             // Saved LAN Printers List
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(StudioSpacing.md)) {
                 StudioSectionLabel(
                     text = "Saved LAN Printers",
                     trailing = if (savedList.isNotEmpty()) {
@@ -646,7 +646,7 @@ class AddPrintersActivity : ComponentActivity() {
                                 ) {
                                     Box(
                                         contentAlignment = Alignment.Center,
-                                        modifier = Modifier.padding(horizontal = StudioSpacing.md, vertical = 10.dp)
+                                        modifier = Modifier.padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.md)
                                     ) {
                                         Text(
                                             text = "Remove",
@@ -701,7 +701,7 @@ class AddPrintersActivity : ComponentActivity() {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.labelMedium,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.SemiBold,
                     color = if (selected) palette.accentPressInk else palette.inkPrimary
                 )
                 Text(
@@ -750,7 +750,7 @@ class AddPrintersActivity : ComponentActivity() {
                 contentColor = palette.inkPrimary,
                 disabledContentColor = palette.inkSubtle
             ),
-            contentPadding = PaddingValues(horizontal = StudioSpacing.md, vertical = 10.dp),
+            contentPadding = PaddingValues(horizontal = StudioSpacing.md, vertical = StudioSpacing.md),
             modifier = modifier
                 .defaultMinSize(minWidth = StudioSpacing.MinTouchTarget, minHeight = 48.dp)
                 .pressDamp()
@@ -800,12 +800,12 @@ class AddPrintersActivity : ComponentActivity() {
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.padding(StudioSpacing.lg),
+                verticalArrangement = Arrangement.spacedBy(StudioSpacing.md)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(StudioSpacing.md)
                 ) {
                     Box(
                         modifier = Modifier

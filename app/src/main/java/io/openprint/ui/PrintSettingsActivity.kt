@@ -124,7 +124,7 @@ class PrintSettingsActivity : ComponentActivity() {
                     .defaultMinSize(minWidth = StudioSpacing.MinTouchTarget, minHeight = StudioSpacing.MinTouchTarget)
                     .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
                     .bouncyClickable(role = Role.Button) { finish() }
-                    .padding(horizontal = StudioSpacing.sm, vertical = 10.dp)
+                    .padding(horizontal = StudioSpacing.sm, vertical = StudioSpacing.md)
             ) {
                 StudioIcons.Chevron(tint = palette.inkPrimary, pointRight = false, size = 18.dp)
                 Text(
@@ -142,7 +142,7 @@ class PrintSettingsActivity : ComponentActivity() {
                     color = palette.inkPrimary
                 )
                 Text(
-                    text = "Printing defaults, discovery protocols, and system integration.",
+                    text = "Printing defaults, discovery protocols, and system integration",
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.inkMuted
                 )
@@ -161,9 +161,9 @@ class PrintSettingsActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = StudioSpacing.md),
+                            modifier = Modifier.padding(horizontal = StudioSpacing.lg, vertical = StudioSpacing.md),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(StudioSpacing.md)
                         ) {
                             StudioIcons.Checkmark(tint = palette.readyPine, size = 16.dp)
                             Text(
@@ -187,7 +187,7 @@ class PrintSettingsActivity : ComponentActivity() {
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 52.dp)
                         .background(palette.matteWell, RoundedCornerShape(StudioPalette.ControlRadius))
-                        .padding(horizontal = StudioSpacing.md, vertical = 10.dp),
+                        .padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.md),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(StudioSpacing.md)
                 ) {
@@ -465,7 +465,7 @@ class PrintSettingsActivity : ComponentActivity() {
                 title = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(StudioSpacing.md)
                     ) {
                         StudioIcons.AlertTriangle(tint = palette.alertVenetian, size = 20.dp)
                         Text(
@@ -500,7 +500,7 @@ class PrintSettingsActivity : ComponentActivity() {
                         ),
                         modifier = Modifier.defaultMinSize(minWidth = StudioSpacing.MinTouchTarget, minHeight = StudioSpacing.MinTouchTarget)
                     ) {
-                        Text("Reset Everything", fontWeight = FontWeight.Bold)
+                        Text("Reset Everything", fontWeight = FontWeight.SemiBold)
                     }
                 },
                 dismissButton = {
@@ -541,7 +541,7 @@ class PrintSettingsActivity : ComponentActivity() {
                 borderColor = borderColor ?: palette.hairline,
                 contentPadding = PaddingValues(StudioSpacing.lg)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(StudioSpacing.lg)) {
                     content()
                 }
             }
@@ -556,7 +556,7 @@ class PrintSettingsActivity : ComponentActivity() {
         selector: @Composable () -> Unit
     ) {
         val palette = StudioPalette.current
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(StudioSpacing.md)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(StudioSpacing.md)

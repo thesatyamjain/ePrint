@@ -432,13 +432,11 @@ fun PrinterToolsSheet(
                             ) {
                                 Text(
                                     text = diag?.totalPageCount?.let { String.format("%,d", it) } ?: "Unavailable",
-                                    style = TextStyle(
+                                    style = MaterialTheme.typography.titleSmall.copy(
                                         fontFamily = FontFamily.Monospace,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
                                         color = palette.inkPrimary
                                     ).tabular(),
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    modifier = Modifier.padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.xs)
                                 )
                             }
                         }
@@ -917,13 +915,12 @@ private fun InkVialGauge(
         ) {
             Text(
                 text = channelMeta.code,
-                style = TextStyle(
+                style = MaterialTheme.typography.labelSmall.copy(
                     fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     color = if (isLow) palette.alertVenetian else palette.inkPrimary
                 ),
-                modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp)
+                modifier = Modifier.padding(horizontal = StudioSpacing.sm, vertical = 2.dp)
             )
         }
 
@@ -962,10 +959,9 @@ private fun InkVialGauge(
         // Tabular percentage + accessible low-ink label
         Text(
             text = if (isLow) "$clampedPercent% LOW" else "$clampedPercent%",
-            style = TextStyle(
+            style = MaterialTheme.typography.labelSmall.copy(
                 fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 color = if (isLow) palette.alertVenetian else palette.inkPrimary
             ).tabular(),
             maxLines = 1
@@ -1103,7 +1099,7 @@ fun MaintenanceConfirmationDialog(
                 ),
                 modifier = Modifier.defaultMinSize(minWidth = StudioSpacing.MinTouchTarget, minHeight = StudioSpacing.MinTouchTarget)
             ) {
-                Text(if (isPowerClean) "Run Flush" else "Clean Head", fontWeight = FontWeight.Bold)
+                Text(if (isPowerClean) "Run Flush" else "Clean Head", fontWeight = FontWeight.SemiBold)
             }
         },
         dismissButton = {

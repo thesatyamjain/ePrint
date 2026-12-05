@@ -1340,7 +1340,7 @@ private fun FlatbedPlatenViewport(
 
     Surface(
         shape = RoundedCornerShape(StudioPalette.ControlRadius),
-        color = Color(0xFF11161C),
+        color = colors.platenSurface,
         border = BorderStroke(1.dp, if (isScanning) colors.accentPress.copy(alpha = 0.65f) else colors.hairline),
         shadowElevation = if (isScanning) 4.dp else 1.dp,
         modifier = Modifier
@@ -1353,8 +1353,8 @@ private fun FlatbedPlatenViewport(
                 val h = size.height
 
                 // Precision calibration ruler markings along top & left optical bezel
-                val majorTickColor = Color(0x52FFFFFF)
-                val minorTickColor = Color(0x26FFFFFF)
+                val majorTickColor = colors.platenTickMajor
+                val minorTickColor = colors.platenTickMinor
                 for (x in 12..w.toInt() step 12) {
                     val isMajor = x % 48 == 0
                     val isMedium = x % 24 == 0
@@ -1396,7 +1396,7 @@ private fun FlatbedPlatenViewport(
                 val pTop = (h - paperH) / 2f
 
                 drawRoundRect(
-                    color = Color(0xFFF6F2EA).copy(alpha = if (isScanning) 0.14f else 0.08f),
+                    color = colors.platenPaperTint.copy(alpha = if (isScanning) 0.14f else 0.08f),
                     topLeft = Offset(pLeft, pTop),
                     size = Size(paperW, paperH),
                     cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
@@ -1446,7 +1446,7 @@ private fun FlatbedPlatenViewport(
                         )
                     }
                     drawLine(
-                        color = Color(0xFFFFD4C4),
+                        color = colors.platenLaserGlow,
                         start = Offset(pLeft, currentY),
                         end = Offset(pLeft + paperW, currentY),
                         strokeWidth = 2.5f,
@@ -1461,18 +1461,16 @@ private fun FlatbedPlatenViewport(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(StudioSpacing.sm)
-                        .background(Color(0xB80E141B), RoundedCornerShape(StudioPalette.BadgeRadius))
-                        .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(StudioPalette.BadgeRadius))
-                        .padding(horizontal = StudioSpacing.sm, vertical = 3.dp)
+                        .background(colors.platenOverlay, RoundedCornerShape(StudioPalette.BadgeRadius))
+                        .border(1.dp, colors.platenBorder, RoundedCornerShape(StudioPalette.BadgeRadius))
+                        .padding(horizontal = StudioSpacing.sm, vertical = StudioSpacing.xs)
                 ) {
                     Text(
-                        text = "$selectedDpi DPI • ${ScanCaptureHelpers.formatSourceLabel(selectedSource).uppercase()}",
-                        style = TextStyle(
+                        text = "$selectedDpi DPI · ${ScanCaptureHelpers.formatSourceLabel(selectedSource)}",
+                        style = MaterialTheme.typography.labelSmall.copy(
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 9.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFFD2DCE6),
-                            letterSpacing = 0.6.sp
+                            color = colors.platenInk
                         ).tabular()
                     )
                 }
@@ -1483,35 +1481,32 @@ private fun FlatbedPlatenViewport(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(StudioSpacing.md)
-                        .background(Color(0xE00E141B), RoundedCornerShape(StudioPalette.BadgeRadius))
-                        .border(1.dp, Color(0x38FFFFFF), RoundedCornerShape(StudioPalette.BadgeRadius))
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .background(colors.platenOverlayStrong, RoundedCornerShape(StudioPalette.BadgeRadius))
+                        .border(1.dp, colors.platenBorderStrong, RoundedCornerShape(StudioPalette.BadgeRadius))
+                        .padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.sm)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(StudioSpacing.xs)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(6.dp)
+                                .size(StudioSpacing.sm)
                                 .background(colors.accentPress, CircleShape)
                         )
                         Text(
                             text = "ACQUIRING RASTER • $selectedDpi DPI",
-                            style = TextStyle(
+                            style = MaterialTheme.typography.labelSmall.copy(
                                 fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 color = Color.White
                             ).tabular()
                         )
                     }
                     Text(
                         text = scanPhaseText,
-                        style = TextStyle(
-                            fontFamily = FontFamily.SansSerif,
-                            fontSize = 11.sp,
-                            color = Color(0xFFD2DCE6)
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = colors.platenInk
                         ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1524,12 +1519,11 @@ private fun FlatbedPlatenViewport(
                 ) {
                     Text(
                         text = if (hasScanner) "PLATEN READY • PLACE DOCUMENT" else "NO PLATEN CONNECTED",
-                        style = TextStyle(
+                        style = MaterialTheme.typography.labelSmall.copy(
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
                             fontWeight = FontWeight.Medium,
-                            color = Color(0x78FFFFFF),
-                            letterSpacing = 1.sp
+                            color = colors.platenInkMuted,
+                            letterSpacing = 0.8.sp
                         )
                     )
                 }
@@ -1624,7 +1618,7 @@ private fun DocumentEdgeAdjusterDialog(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color(0xFF12161A), RoundedCornerShape(StudioPalette.ControlRadius))
+                        .background(StudioPalette.Dark.paperCanvas, RoundedCornerShape(StudioPalette.ControlRadius))
                         .border(1.dp, colors.hairline, RoundedCornerShape(StudioPalette.ControlRadius))
                         .padding(StudioSpacing.md)
                 ) {
@@ -1632,7 +1626,7 @@ private fun DocumentEdgeAdjusterDialog(
                         modifier = Modifier
                             .heightIn(max = 340.dp)
                             .aspectRatio(sourceAspect)
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
                             .onSizeChanged { viewportSizePx = it }
                     ) {
                         if (!page.sourceBitmap.isRecycled) {
@@ -1972,9 +1966,8 @@ private fun MultiPageQueueCard(
                                         }
                                         Text(
                                             text = meta,
-                                            style = TextStyle(
+                                            style = MaterialTheme.typography.labelSmall.copy(
                                                 fontFamily = FontFamily.Monospace,
-                                                fontSize = 11.sp,
                                                 color = colors.inkMuted
                                             ).tabular()
                                         )
@@ -2260,7 +2253,7 @@ private fun StatusStrip(
                         Text(
                             text = err.title,
                             style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.SemiBold,
                             color = fg
                         )
                     }
@@ -2296,7 +2289,7 @@ private fun StatusStrip(
                             Text(
                                 text = "What to do:",
                                 style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 color = colors.accentPressInk
                             )
                             Text(

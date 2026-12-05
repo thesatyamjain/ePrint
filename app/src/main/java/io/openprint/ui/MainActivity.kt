@@ -4,17 +4,27 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import androidx.core.content.FileProvider
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -39,6 +49,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -55,6 +66,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
@@ -62,6 +74,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -89,6 +105,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -96,6 +114,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -120,6 +139,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -133,6 +153,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -196,8 +217,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicLong
@@ -368,8 +393,6 @@ class MainActivity : ComponentActivity() {
         var docError by remember { mutableStateOf<String?>(null) }
         var lastLoadedPickSeq by rememberSaveable { mutableStateOf<Long?>(null) }
         var previewPageIndex by rememberSaveable { mutableIntStateOf(0) }
-        var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
-        var previewLoading by remember { mutableStateOf(false) }
         var secondaryIdBackBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
         var scanPages by remember { mutableStateOf<List<CapturedScanPage>>(emptyList()) }
@@ -640,10 +663,31 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // Load and stage picked or shared PDF / Image / Text URI without cancelling on key change
-        LaunchedEffect(activePick) {
-            val pick = activePick ?: return@LaunchedEffect
-            val uri = pick.uri
+        val latestPick by rememberUpdatedState(activePick)
+
+        // Load and stage picked or shared URI directly on IO, updating stage state deterministically.
+        LaunchedEffect(activePick?.seq) {
+            val pick = activePick
+            if (pick == null) {
+                docLoading = false
+                return@LaunchedEffect
+            }
+            if (pick.seq == lastLoadedPickSeq && docInfo != null) {
+                docLoading = false
+                return@LaunchedEffect
+            }
+
+            fun cleanupUnusedStaged(candidate: File?, keep: File? = null) {
+                if (candidate != null && candidate != keep &&
+                    printQueue.none {
+                        (it.status == QueuedJobStatus.QUEUED || it.status == QueuedJobStatus.PRINTING) &&
+                            it.docInfo?.stagedFile == candidate
+                    }
+                ) {
+                    PageRenderer.cleanupStagedFile(candidate)
+                }
+            }
+
             val isNewPick = pick.seq != lastLoadedPickSeq
             docLoading = true
             docError = null
@@ -653,47 +697,48 @@ class MainActivity : ComponentActivity() {
                 if (!isPrinting) jobState = JobState.Idle
                 lastLoadedPickSeq = pick.seq
             }
+
             try {
-                val name = withContext(Dispatchers.IO) { resolveDisplayName(uri) }
-                val inspected = withContext(Dispatchers.IO) {
-                    PageRenderer.inspectDocument(this@MainActivity, uri, name)
+                val inspected = withTimeoutOrNull(12_000L) {
+                    withContext(Dispatchers.IO) {
+                        val name = resolveDisplayName(pick.uri)
+                        PageRenderer.inspectDocument(this@MainActivity, pick.uri, name)
+                    }
                 }
-                inspected.onSuccess { info ->
-                    val oldStaged = docInfo?.stagedFile
-                    if (oldStaged != null && oldStaged != info.stagedFile &&
-                        printQueue.none {
-                            (it.status == QueuedJobStatus.QUEUED || it.status == QueuedJobStatus.PRINTING) &&
-                                it.docInfo?.stagedFile == oldStaged
-                        }
-                    ) {
-                        PageRenderer.cleanupStagedFile(oldStaged)
-                    }
-                    docInfo = info
-                    if (isNewPick || options.jobName.isBlank()) {
-                        options = options.copy(jobName = info.displayName)
-                    }
-                    val selectedCount = PageRenderer.parsePageRange(options.pageRangeSpec, info.pageCount).size
-                    val outCount = PageRenderer.computeOutputPageCount(selectedCount, options.layoutMode)
-                    previewPageIndex = clampPageIndex(previewPageIndex, outCount)
-                }.onFailure { err ->
-                    val oldStaged = docInfo?.stagedFile
-                    if (oldStaged != null) PageRenderer.cleanupStagedFile(oldStaged)
+                if (latestPick?.seq != pick.seq) return@LaunchedEffect
+
+                if (inspected == null) {
+                    cleanupUnusedStaged(docInfo?.stagedFile)
                     docInfo = null
-                    previewBitmap = null
-                    previewLoading = false
-                    docError = err.message ?: "Could not open the selected file."
+                    docError = "Timed out opening file. Please try again or pick a local copy."
+                } else {
+                    inspected.onSuccess { info ->
+                        cleanupUnusedStaged(docInfo?.stagedFile, keep = info.stagedFile)
+                        docInfo = info
+                        if (isNewPick || options.jobName.isBlank()) {
+                            options = options.copy(jobName = info.displayName)
+                        }
+                        val selectedCount = PageRenderer.parsePageRange(options.pageRangeSpec, info.pageCount).size
+                        val outCount = PageRenderer.computeOutputPageCount(selectedCount, options.layoutMode)
+                        previewPageIndex = clampPageIndex(previewPageIndex, outCount)
+                    }.onFailure { err ->
+                        cleanupUnusedStaged(docInfo?.stagedFile)
+                        docInfo = null
+                        docError = err.message ?: "Could not open the selected file."
+                    }
                 }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                val oldStaged = docInfo?.stagedFile
-                if (oldStaged != null) PageRenderer.cleanupStagedFile(oldStaged)
-                docInfo = null
-                previewBitmap = null
-                previewLoading = false
-                docError = t.message ?: "Could not open the selected file."
+                if (latestPick?.seq == pick.seq) {
+                    cleanupUnusedStaged(docInfo?.stagedFile)
+                    docInfo = null
+                    docError = t.message ?: "Could not open the selected file."
+                }
             } finally {
-                docLoading = false
+                if (latestPick == null || latestPick?.seq == pick.seq) {
+                    docLoading = false
+                }
             }
         }
 
@@ -707,45 +752,6 @@ class MainActivity : ComponentActivity() {
 
         LaunchedEffect(outputPageCount) {
             previewPageIndex = clampPageIndex(previewPageIndex, outputPageCount)
-        }
-
-        // Async page preview rendering from staged seekable file (BCS applied live via ColorMatrix)
-        LaunchedEffect(
-            docInfo,
-            previewPageIndex,
-            options.paperSize,
-            options.fitToPage,
-            options.borderless,
-            options.pageRangeSpec,
-            options.orientation,
-            options.layoutMode,
-            options.rotationDegrees,
-            secondaryIdBackBitmap,
-            activePick?.seq
-        ) {
-            val info = docInfo
-            if (info == null || selectedPageIndices.isEmpty() || outputPageCount <= 0) {
-                previewBitmap = null
-                previewLoading = false
-                return@LaunchedEffect
-            }
-            val safeOutputIdx = clampPageIndex(previewPageIndex, outputPageCount)
-            previewLoading = true
-            val neutralOptions = options.copy(brightness = 0, contrast = 0, saturation = 0)
-            val rendered = withContext(Dispatchers.IO) {
-                runCatching {
-                    PageRenderer.renderComposedPageBitmap(
-                        info = info,
-                        selectedPageIndices = selectedPageIndices,
-                        outputPageIndex = safeOutputIdx,
-                        options = neutralOptions,
-                        maxEdgePx = 2500,
-                        secondaryIdBackBitmap = secondaryIdBackBitmap
-                    )
-                }.getOrNull()
-            }
-            previewBitmap = rendered
-            previewLoading = false
         }
 
         val pickAnyFileLauncher = rememberLauncherForActivityResult(
@@ -807,19 +813,27 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        var isSheetCollapsed by rememberSaveable { mutableStateOf(false) }
+
         val c = StudioPalette.current
         Scaffold(
             containerColor = c.paperCanvas,
             topBar = {
-                StudioTopBar(
-                    pendingQueueCount = pendingQueueCount,
-                    totalQueueCount = printQueue.size,
-                    onOpenQueue = { showQueueDialog = true },
-                    onOpenTools = { showToolsSheet = true },
-                    onOpenSettings = {
-                        startActivity(Intent(this@MainActivity, PrintSettingsActivity::class.java))
-                    }
-                )
+                AnimatedVisibility(
+                    visible = !isSheetCollapsed,
+                    enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                    exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()
+                ) {
+                    StudioTopBar(
+                        pendingQueueCount = pendingQueueCount,
+                        totalQueueCount = printQueue.size,
+                        onOpenQueue = { showQueueDialog = true },
+                        onOpenTools = { showToolsSheet = true },
+                        onOpenSettings = {
+                            startActivity(Intent(this@MainActivity, PrintSettingsActivity::class.java))
+                        }
+                    )
+                }
             },
             bottomBar = {
                 if (jobState != JobState.Idle) {
@@ -914,8 +928,20 @@ class MainActivity : ComponentActivity() {
                 }
 
                 var showFullOptions by rememberSaveable { mutableStateOf(false) }
-                var isSheetCollapsed by rememberSaveable { mutableStateOf(false) }
-                var showStageFullscreen by remember { mutableStateOf(false) }
+
+                BackHandler(enabled = docLoading || showPrinterSheet || showFullOptions || isSheetCollapsed) {
+                    when {
+                        docLoading -> {
+                            docLoading = false
+                            docError = null
+                            lastLoadedPickSeq = null
+                            onResetPick()
+                        }
+                        showPrinterSheet -> showPrinterSheet = false
+                        showFullOptions -> showFullOptions = false
+                        isSheetCollapsed -> isSheetCollapsed = false
+                    }
+                }
 
                 LaunchedEffect(docInfo == null) {
                     if (docInfo == null) {
@@ -931,8 +957,6 @@ class MainActivity : ComponentActivity() {
                             docInfo = docInfo,
                             docLoading = docLoading,
                             docError = docError,
-                            previewBitmap = previewBitmap,
-                            previewLoading = previewLoading,
                             pageIndex = previewPageIndex,
                             outputPageCount = outputPageCount,
                             selectedPageCount = selectedPageIndices.size,
@@ -942,6 +966,7 @@ class MainActivity : ComponentActivity() {
                             showFullOptions = showFullOptions,
                             isSheetCollapsed = isSheetCollapsed,
                             isPrinting = isPrinting,
+                            jobState = jobState,
                             scanPages = scanPages,
                             modifier = Modifier.weight(1f),
                             onOptionsChange = { options = it },
@@ -963,10 +988,7 @@ class MainActivity : ComponentActivity() {
                             },
                             onRefreshPrinters = { scanSeed++ },
                             onScanPagesChange = { scanPages = it },
-                            onPrintScanBitmaps = { bitmaps ->
-                                val target = selectedPrinter ?: return@PrintStageAndSheet
-                                enqueueBitmapJob(target, bitmaps)
-                            },
+                            onOpenScannedUri = { uri -> onPickUri(uri) },
                             onToggleDuplex = { enabled ->
                                 options = options.copy(
                                     duplexMode = if (enabled) DuplexMode.LONG_EDGE else DuplexMode.SIMPLEX
@@ -980,10 +1002,8 @@ class MainActivity : ComponentActivity() {
                                 if (showFullOptions) isSheetCollapsed = false
                             },
                             onToggleSheetCollapsed = {
-                                if (docInfo != null) {
-                                    isSheetCollapsed = !isSheetCollapsed
-                                    if (isSheetCollapsed) showFullOptions = false
-                                }
+                                isSheetCollapsed = !isSheetCollapsed
+                                if (isSheetCollapsed) showFullOptions = false
                             },
                             onExpandSheet = {
                                 if (isSheetCollapsed) {
@@ -995,11 +1015,10 @@ class MainActivity : ComponentActivity() {
                             onCollapseSheet = {
                                 if (showFullOptions) {
                                     showFullOptions = false
-                                } else if (docInfo != null && !isSheetCollapsed) {
+                                } else if (!isSheetCollapsed) {
                                     isSheetCollapsed = true
                                 }
                             },
-                            onOpenPreview = { if (docInfo != null) showStageFullscreen = true },
                             onRotate = {
                                 val nextRot = (options.rotationDegrees + 90) % 360
                                 options = options.copy(rotationDegrees = nextRot)
@@ -1014,8 +1033,7 @@ class MainActivity : ComponentActivity() {
                                     PageRenderer.cleanupStagedFile(oldStaged)
                                 }
                                 docInfo = null
-                                previewBitmap = null
-                                previewLoading = false
+                                docLoading = false
                                 docError = null
                                 previewPageIndex = 0
                                 secondaryIdBackBitmap = null
@@ -1044,38 +1062,6 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         )
-
-                        if (showStageFullscreen && docInfo != null) {
-                            FullscreenPreviewDialog(
-                                docInfo = docInfo!!,
-                                previewBitmap = previewBitmap,
-                                pageIndex = previewPageIndex,
-                                outputPageCount = outputPageCount,
-                                options = options,
-                                onPrevPage = {
-                                    if (previewPageIndex > 0) {
-                                        previewPageIndex = clampPageIndex(previewPageIndex - 1, outputPageCount)
-                                    }
-                                },
-                                onNextPage = {
-                                    if (previewPageIndex < outputPageCount - 1) {
-                                        previewPageIndex = clampPageIndex(previewPageIndex + 1, outputPageCount)
-                                    }
-                                },
-                                onFlipSide = {
-                                    if (canFlipDuplexSheet(previewPageIndex, outputPageCount, options.duplexMode != DuplexMode.SIMPLEX)) {
-                                        val maxIdx = (outputPageCount - 1).coerceAtLeast(0)
-                                        val target = if (previewPageIndex % 2 == 0) {
-                                            (previewPageIndex + 1).coerceAtMost(maxIdx)
-                                        } else {
-                                            (previewPageIndex - 1).coerceAtLeast(0)
-                                        }
-                                        previewPageIndex = clampPageIndex(target, outputPageCount)
-                                    }
-                                },
-                                onDismiss = { showStageFullscreen = false }
-                            )
-                        }
 
                         if (showWebDialog) {
                             WebPagePrintDialog(
@@ -1120,7 +1106,7 @@ class MainActivity : ComponentActivity() {
                                 Text(
                                     text = "Tools & Wi-Fi",
                                     style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = c.inkPrimary
                                 )
                                 StudioIconButton(
@@ -1229,7 +1215,7 @@ class MainActivity : ComponentActivity() {
             Text(
                 text = "OpenPrint",
                 style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 color = c.inkPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1276,7 +1262,7 @@ class MainActivity : ComponentActivity() {
                             Text(
                                 text = badgeCount.toString(),
                                 style = MaterialTheme.typography.labelSmall.tabular(),
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 color = if (c.isDark) c.paperCanvas else c.sheetSurface,
                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                             )
@@ -1311,8 +1297,6 @@ class MainActivity : ComponentActivity() {
         docInfo: PageRenderer.DocumentInfo?,
         docLoading: Boolean,
         docError: String?,
-        previewBitmap: Bitmap?,
-        previewLoading: Boolean,
         pageIndex: Int,
         outputPageCount: Int,
         selectedPageCount: Int,
@@ -1322,6 +1306,7 @@ class MainActivity : ComponentActivity() {
         showFullOptions: Boolean,
         isSheetCollapsed: Boolean,
         isPrinting: Boolean,
+        jobState: JobState,
         scanPages: List<CapturedScanPage>,
         modifier: Modifier = Modifier,
         onOptionsChange: (PrintJobOptions) -> Unit,
@@ -1331,7 +1316,7 @@ class MainActivity : ComponentActivity() {
         onAddManualPrinter: () -> Unit,
         onRefreshPrinters: () -> Unit,
         onScanPagesChange: (List<CapturedScanPage>) -> Unit,
-        onPrintScanBitmaps: (List<Bitmap>) -> Unit,
+        onOpenScannedUri: (Uri) -> Unit,
         onToggleDuplex: (Boolean) -> Unit,
         onPickAnyFile: () -> Unit,
         onPickPhoto: () -> Unit,
@@ -1340,7 +1325,6 @@ class MainActivity : ComponentActivity() {
         onToggleSheetCollapsed: () -> Unit,
         onExpandSheet: () -> Unit,
         onCollapseSheet: () -> Unit,
-        onOpenPreview: () -> Unit,
         onRotate: () -> Unit,
         onClearDocument: () -> Unit,
         onPrevPage: () -> Unit,
@@ -1350,9 +1334,9 @@ class MainActivity : ComponentActivity() {
         val c = StudioPalette.current
         val isReduced = isReducedMotion()
         val haptic = LocalHapticFeedback.current
-        val scanAccent = if (c.isDark) Color(0xFF00BCD4) else Color(0xFF00838F)
-        val scanAccentSoft = if (c.isDark) Color(0xFF102830) else Color(0xFFE0F7FA)
-        val scanAccentInk = if (c.isDark) Color(0xFF80DEEA) else Color(0xFF006064)
+        val scanAccent = c.scanAccent
+        val scanAccentSoft = c.scanAccentSoft
+        val scanAccentInk = c.scanAccentInk
         // Print/Scan dynamic stage & sheet state
         val context = LocalContext.current
         val scope = rememberCoroutineScope()
@@ -1456,6 +1440,151 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        var pendingScanImageIsPng by remember { mutableStateOf(false) }
+        fun shareScanPages(format: String) {
+            if (scanPages.isEmpty()) return
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val shareDir = File(context.cacheDir, "scan_share").apply {
+                            mkdirs()
+                            listFiles()?.forEach { it.delete() }
+                        }
+                        val stamp = System.currentTimeMillis()
+                        val authority = "${context.packageName}.fileprovider"
+                        if (format == "PDF") {
+                            val pdfFile = File(shareDir, "Scan_${stamp}.pdf")
+                            DocumentScanProcessor.saveBitmapsAsPdf(
+                                context = context,
+                                bitmaps = scanPages.map { it.processedBitmap },
+                                outFile = pdfFile
+                            )
+                            val uri = FileProvider.getUriForFile(context, authority, pdfFile)
+                            Intent(Intent.ACTION_SEND).apply {
+                                type = "application/pdf"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                        } else {
+                            val isPng = format == "PNG"
+                            val ext = if (isPng) "png" else "jpg"
+                            val mime = if (isPng) "image/png" else "image/jpeg"
+                            val compressFormat = if (isPng) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+                            val quality = if (isPng) 100 else 92
+                            val uris = scanPages.mapIndexed { idx, page ->
+                                val imgFile = File(shareDir, "Scan_${stamp}_${idx + 1}.$ext")
+                                imgFile.outputStream().use { stream ->
+                                    if (!page.processedBitmap.compress(compressFormat, quality, stream)) {
+                                        error("Failed to encode $format image ${idx + 1}")
+                                    }
+                                    stream.flush()
+                                }
+                                FileProvider.getUriForFile(context, authority, imgFile)
+                            }
+                            if (uris.size == 1) {
+                                Intent(Intent.ACTION_SEND).apply {
+                                    type = mime
+                                    putExtra(Intent.EXTRA_STREAM, uris.first())
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                            } else {
+                                Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                                    type = mime
+                                    putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                            }
+                        }
+                    }
+                }
+                result.onSuccess { shareIntent ->
+                    context.startActivity(Intent.createChooser(shareIntent, "Share Scan"))
+                }.onFailure { err ->
+                    scanStatusMessage = err.message ?: "Share failed"
+                    scanStatusIsError = true
+                }
+            }
+        }
+        fun exportSingleScanImage(destUri: Uri?, isPng: Boolean) {
+            if (destUri == null || scanPages.isEmpty()) return
+            val bitmap = scanPages.first().processedBitmap
+            val label = if (isPng) "PNG" else "JPEG"
+            val compressFormat = if (isPng) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+            val quality = if (isPng) 100 else 92
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val outStream = context.contentResolver.openOutputStream(destUri)
+                            ?: error("Could not open destination $label file")
+                        outStream.use { dst ->
+                            if (!bitmap.compress(compressFormat, quality, dst)) {
+                                error("Failed to encode $label image")
+                            }
+                            dst.flush()
+                        }
+                    }
+                }
+                result.onSuccess {
+                    scanStatusMessage = "Exported page as $label"
+                    scanStatusIsError = false
+                }.onFailure { err ->
+                    scanStatusMessage = err.message ?: "$label export failed"
+                    scanStatusIsError = true
+                }
+            }
+        }
+        val exportScanJpegLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.CreateDocument("image/jpeg")
+        ) { destUri -> exportSingleScanImage(destUri, isPng = false) }
+        val exportScanPngLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.CreateDocument("image/png")
+        ) { destUri -> exportSingleScanImage(destUri, isPng = true) }
+        val exportScanImagesTreeLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocumentTree()
+        ) { treeUri ->
+            if (treeUri == null || scanPages.isEmpty()) return@rememberLauncherForActivityResult
+            val isPng = pendingScanImageIsPng
+            val label = if (isPng) "PNG" else "JPEG"
+            val ext = if (isPng) "png" else "jpg"
+            val mime = if (isPng) "image/png" else "image/jpeg"
+            val compressFormat = if (isPng) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+            val quality = if (isPng) 100 else 92
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(
+                            treeUri,
+                            DocumentsContract.getTreeDocumentId(treeUri)
+                        )
+                        val stamp = System.currentTimeMillis()
+                        scanPages.forEachIndexed { idx, page ->
+                            val fileUri = DocumentsContract.createDocument(
+                                context.contentResolver,
+                                parentDocUri,
+                                mime,
+                                "Scan_${stamp}_${idx + 1}.$ext"
+                            ) ?: error("Could not create $label file ${idx + 1}")
+                            val out = context.contentResolver.openOutputStream(fileUri)
+                                ?: error("Could not open $label file ${idx + 1}")
+                            out.use { stream ->
+                                if (!page.processedBitmap.compress(compressFormat, quality, stream)) {
+                                    error("Failed to encode $label image ${idx + 1}")
+                                }
+                                stream.flush()
+                            }
+                        }
+                    }
+                }
+                result.onSuccess {
+                    scanStatusMessage = "Exported ${scanPages.size} page(s) as $label"
+                    scanStatusIsError = false
+                }.onFailure { err ->
+                    scanStatusMessage = err.message ?: "$label export failed"
+                    scanStatusIsError = true
+                }
+            }
+        }
+
         val exportScanPdfLauncher = rememberLauncherForActivityResult(
             contract = ActivityResultContracts.CreateDocument("application/pdf")
         ) { destUri ->
@@ -1496,6 +1625,8 @@ class MainActivity : ComponentActivity() {
         val optionsExpanded = showFullOptions && !isScannerMode && docInfo != null && !isSheetCollapsed
         val density = LocalDensity.current
         var restingSheetHeightPx by remember { mutableIntStateOf(0) }
+        val docVerticalListState = key(docInfo?.stagedFile?.absolutePath) { rememberLazyListState() }
+        val scanVerticalListState = rememberLazyListState()
         val stageAlpha by animateFloatAsState(
             targetValue = if (optionsExpanded) 0f else 1f,
             animationSpec = if (isReduced) snap() else tween(StudioMotion.QuickDurationMs),
@@ -1507,8 +1638,13 @@ class MainActivity : ComponentActivity() {
             label = "stage-scale"
         )
 
-        BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-            val maxSheetHeight = maxHeight
+        var containerHeightPx by remember { mutableIntStateOf(0) }
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .onSizeChanged { containerHeightPx = it.height }
+        ) {
+            val maxSheetHeight = if (containerHeightPx > 0) with(density) { containerHeightPx.toDp() } else Dp.Unspecified
             val restingSheetHeightDp = with(density) { restingSheetHeightPx.toDp() }
 
             // 1. Floating Document Stage (stationary size; GPU-only fade & scale when options expand)
@@ -1524,28 +1660,14 @@ class MainActivity : ComponentActivity() {
                     }
             ) {
             val stageHasContent = if (isScannerMode) scanPages.isNotEmpty() else docInfo != null
-            val targetStageHalo = if (isScannerMode) {
-                scanAccent.copy(alpha = if (c.isDark) 0.14f else 0.10f)
-            } else {
-                if (c.isDark) Color(0xFF23303E).copy(alpha = 0.45f) else c.matteWell.copy(alpha = 0.65f)
+            var isStageZoomed by remember { mutableStateOf(false) }
+            LaunchedEffect(stageHasContent, isScannerMode) {
+                if (!stageHasContent) isStageZoomed = false
             }
-            val stageHalo by animateColorAsState(
-                targetValue = targetStageHalo,
-                animationSpec = if (isReduced) snap() else tween(StudioMotion.StandardDurationMs, easing = StudioMotion.EaseOutExpo),
-                label = "stage-halo"
-            )
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(stageHalo, Color.Transparent),
-                            radius = 900f
-                        )
-                    )
                     .padding(
-                        start = StudioSpacing.lg,
-                        end = StudioSpacing.lg,
                         top = StudioSpacing.md,
                         bottom = if (stageHasContent) 0.dp else StudioSpacing.md
                     )
@@ -1555,7 +1677,11 @@ class MainActivity : ComponentActivity() {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(StudioSpacing.md)
                 ) {
-                    Box(modifier = Modifier.fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = StudioSpacing.lg)
+                    ) {
                         val stageTitle = if (isScannerMode) {
                             if (scanPages.isNotEmpty()) {
                                 "${scanPages.size} Scanned Page${if (scanPages.size == 1) "" else "s"}"
@@ -1563,17 +1689,17 @@ class MainActivity : ComponentActivity() {
                                 "Ready to Scan"
                             }
                         } else {
-                            docInfo?.displayName ?: "Ready to Print"
+                            docInfo?.displayName ?: if (docLoading) "Preparing Document" else "Ready to Print"
                         }
                         Text(
                             text = stageTitle,
                             style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.SemiBold,
                             color = c.inkPrimary,
                             maxLines = 1,
                             modifier = Modifier
                                 .align(Alignment.Center)
-                                .padding(horizontal = 52.dp)
+                                .padding(horizontal = 64.dp)
                                 .basicMarquee()
                         )
                         if (stageHasContent) {
@@ -1586,6 +1712,9 @@ class MainActivity : ComponentActivity() {
                                     .align(Alignment.CenterEnd)
                                     .size(44.dp)
                                     .clip(CircleShape)
+                                    .semantics {
+                                        contentDescription = if (isScannerMode) "Clear scanned pages" else "Clear document"
+                                    }
                                     .bouncyClickable(
                                         targetScale = 0.92f,
                                         role = Role.Button,
@@ -1607,122 +1736,67 @@ class MainActivity : ComponentActivity() {
                     }
 
                     // Floating Paper Preview (expands to vertical all-pages list when sheet is collapsed)
+                    var previewStageHeightPx by remember { mutableIntStateOf(0) }
+                    val previewStageHeight = with(density) { previewStageHeightPx.toDp() }
+                    val stagePreviewModifier = if (!isStageZoomed) {
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                compositingStrategy = CompositingStrategy.Offscreen
+                            }
+                            .drawWithContent {
+                                drawContent()
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        0.0f to Color.Transparent,
+                                        0.025f to Color.Black,
+                                        0.85f to Color.Black,
+                                        0.93f to Color.Black.copy(alpha = 0.55f),
+                                        1.0f to Color.Transparent
+                                    ),
+                                    blendMode = BlendMode.DstIn
+                                )
+                            }
+                    } else {
+                        Modifier.fillMaxSize()
+                    }
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxWidth(),
+                            .fillMaxWidth()
+                            .onSizeChanged { previewStageHeightPx = it.height },
                         contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .then(
-                                    if (stageHasContent) {
-                                        Modifier
-                                            .graphicsLayer {
-                                                compositingStrategy = CompositingStrategy.Offscreen
-                                            }
-                                            .drawWithContent {
-                                                drawContent()
-                                                drawRect(
-                                                    brush = Brush.verticalGradient(
-                                                        0.58f to Color.Black,
-                                                        0.74f to Color.Black.copy(alpha = 0.72f),
-                                                        0.88f to Color.Black.copy(alpha = 0.24f),
-                                                        1f to Color.Transparent
-                                                    ),
-                                                    blendMode = BlendMode.DstIn
-                                                )
-                                            }
-                                    } else {
-                                        Modifier
-                                    }
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                        AnimatedContent(
-                            targetState = isScannerMode,
-                            transitionSpec = {
-                                if (isReduced) {
-                                    fadeIn(snap()) togetherWith fadeOut(snap())
-                                } else {
-                                    val dir = if (targetState) 1 else -1
-                                    (slideInHorizontally(tween(StudioMotion.StandardDurationMs, easing = StudioMotion.EaseOutExpo)) { w -> dir * (w / 6) } +
-                                        fadeIn(tween(StudioMotion.StandardDurationMs, easing = StudioMotion.EaseOutExpo))) togetherWith
-                                        (slideOutHorizontally(tween(StudioMotion.QuickDurationMs)) { w -> -dir * (w / 6) } +
-                                            fadeOut(tween(StudioMotion.QuickDurationMs)))
-                                }
-                            },
-                            label = "stage-mode-transition",
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) { scannerStage ->
-                        if (scannerStage) {
+                        if (isScannerMode) {
                             when {
                                 isScanningPage -> {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
-                                    ) {
-                                        CircularProgressIndicator(
-                                            color = c.accentPress,
-                                            strokeWidth = 2.5.dp,
-                                            modifier = Modifier.size(28.dp)
-                                        )
-                                        Text(
-                                            text = scanPhaseText,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = c.inkMuted,
-                                            textAlign = TextAlign.Center
-                                        )
-                                    }
+                                    StageScanBedAnimation(
+                                        phaseText = scanPhaseText
+                                    )
                                 }
                                 scanPages.isNotEmpty() -> {
-                                    LazyColumn(
-                                        modifier = Modifier.fillMaxSize(),
-                                        verticalArrangement = Arrangement.spacedBy(StudioSpacing.md),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        contentPadding = PaddingValues(top = 4.dp, bottom = 56.dp)
-                                    ) {
-                                        items(scanPages.size, key = { scanPages[it].id }) { idx ->
+                                    UnifiedStagePreview(
+                                        itemCount = scanPages.size,
+                                        listState = scanVerticalListState,
+                                        isScannerMode = true,
+                                        itemKey = { scanPages[it].id },
+                                        aspectForItem = { idx ->
                                             val page = scanPages[idx]
-                                            val aspect = (page.processedBitmap.width.toFloat() /
+                                            (page.processedBitmap.width.toFloat() /
                                                 page.processedBitmap.height.coerceAtLeast(1).toFloat())
                                                 .coerceIn(0.55f, 1.8f)
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .aspectRatio(aspect)
-                                                    .clip(RoundedCornerShape(StudioPalette.ControlRadius))
-                                                    .background(Color.White)
-                                                    .border(1.dp, c.hairline, RoundedCornerShape(StudioPalette.ControlRadius))
-                                                    .bouncyClickable(targetScale = 0.99f, role = Role.Button, onClick = onToggleSheetCollapsed),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Image(
-                                                    bitmap = page.processedBitmap.asImageBitmap(),
-                                                    contentDescription = page.label,
-                                                    contentScale = ContentScale.Fit,
-                                                    modifier = Modifier.fillMaxSize()
-                                                )
-                                                Surface(
-                                                    shape = CircleShape,
-                                                    color = scanAccentSoft.copy(alpha = 0.94f),
-                                                    border = BorderStroke(1.dp, scanAccent.copy(alpha = 0.5f)),
-                                                    modifier = Modifier
-                                                        .align(Alignment.BottomEnd)
-                                                        .padding(8.dp)
-                                                ) {
-                                                    Text(
-                                                        text = "${idx + 1} / ${scanPages.size}",
-                                                        style = MaterialTheme.typography.labelSmall.tabular(),
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = scanAccentInk,
-                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
+                                        },
+                                        onTapPage = onToggleSheetCollapsed,
+                                        onZoomChanged = { isStageZoomed = it },
+                                        modifier = stagePreviewModifier
+                                    ) { idx ->
+                                        val page = scanPages[idx]
+                                        Image(
+                                            bitmap = page.processedBitmap.asImageBitmap(),
+                                            contentDescription = page.label,
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
                                     }
                                 }
                                 else -> {
@@ -1764,7 +1838,7 @@ class MainActivity : ComponentActivity() {
                                             Row(
                                                 modifier = Modifier
                                                     .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
-                                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                                    .padding(horizontal = StudioSpacing.lg, vertical = StudioSpacing.sm),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
@@ -1796,33 +1870,37 @@ class MainActivity : ComponentActivity() {
                                         style = MaterialTheme.typography.bodySmall,
                                         color = c.inkMuted
                                     )
+                                    TextButton(onClick = onClearDocument) {
+                                        Text(
+                                            text = "Cancel",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = c.accentPress
+                                        )
+                                    }
                                 }
                             }
-                            docInfo != null && isSheetCollapsed -> {
-                                DocumentAllPagesVerticalPreview(
-                                    docInfo = docInfo,
-                                    selectedPageIndices = selectedPageIndices,
-                                    outputPageCount = outputPageCount,
-                                    options = options,
-                                    secondaryIdBackBitmap = secondaryIdBackBitmap,
-                                    onTapDocument = onToggleSheetCollapsed,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
                             docInfo != null -> {
-                                val paperAspect = previewAspectRatio(options.paperSize, options.orientation)
-                                RealisticPageCurlPreview(
-                                    pageIndex = pageIndex,
-                                    outputPageCount = outputPageCount,
-                                    previewBitmap = previewBitmap,
-                                    previewLoading = previewLoading,
-                                    options = options,
-                                    paperAspect = paperAspect,
-                                    dragAccumulator = 0f,
-                                    isDuplex = options.duplexMode != DuplexMode.SIMPLEX,
-                                    onInspectZoom = onToggleSheetCollapsed,
-                                    modifier = Modifier.fillMaxSize()
-                                )
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    DocumentAllPagesVerticalPreview(
+                                        docInfo = docInfo,
+                                        selectedPageIndices = selectedPageIndices,
+                                        outputPageCount = outputPageCount,
+                                        options = options,
+                                        secondaryIdBackBitmap = secondaryIdBackBitmap,
+                                        listState = docVerticalListState,
+                                        onTapDocument = onToggleSheetCollapsed,
+                                        onZoomChanged = { isStageZoomed = it },
+                                        modifier = stagePreviewModifier
+                                    )
+                                    if (isPrinting) {
+                                        StagePrintProgressOverlay(
+                                            jobState = jobState,
+                                            modifier = Modifier
+                                                .align(Alignment.BottomCenter)
+                                                .padding(bottom = StudioSpacing.md, start = StudioSpacing.md, end = StudioSpacing.md)
+                                        )
+                                    }
+                                }
                             }
                             else -> {
                                 Column(
@@ -1867,7 +1945,7 @@ class MainActivity : ComponentActivity() {
                                         Row(
                                             modifier = Modifier
                                                 .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
-                                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                                                .padding(horizontal = StudioSpacing.lg, vertical = StudioSpacing.sm),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
@@ -1883,10 +1961,8 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         }
-                        }
-                        }
 
-                        val showPreviewPill = !isSheetCollapsed && (
+                        val showPreviewPill = !isSheetCollapsed && previewStageHeight >= 180.dp && (
                             (!isScannerMode && docInfo != null) ||
                                 (isScannerMode && scanPages.isNotEmpty())
                             )
@@ -1904,7 +1980,7 @@ class MainActivity : ComponentActivity() {
                                     .bouncyClickable(
                                         targetScale = 0.95f,
                                         role = Role.Button,
-                                        onClick = if (isScannerMode) onToggleSheetCollapsed else onOpenPreview
+                                        onClick = onToggleSheetCollapsed
                                     )
                             ) {
                                 Row(
@@ -1919,9 +1995,13 @@ class MainActivity : ComponentActivity() {
                                         size = 16.dp
                                     )
                                     val previewPillLabel = if (isScannerMode) {
-                                        if (scanPages.size > 1) "Preview · ${scanPages.size}p" else "Preview"
+                                        if (scanPages.size > 1) {
+                                            "Preview · ${scanVerticalListState.firstVisibleItemIndex + 1}/${scanPages.size}"
+                                        } else "Preview"
                                     } else {
-                                        if (outputPageCount > 1) "Preview · ${pageIndex + 1}/$outputPageCount" else "Preview"
+                                        if (outputPageCount > 1) {
+                                            "Preview · ${docVerticalListState.firstVisibleItemIndex + 1}/$outputPageCount"
+                                        } else "Preview"
                                     }
                                     Text(
                                         text = previewPillLabel,
@@ -1945,23 +2025,30 @@ class MainActivity : ComponentActivity() {
                 }
             }
             }
-            Spacer(
-                modifier = Modifier.height(
-                    if (restingSheetHeightPx > 0) restingSheetHeightDp + StudioSpacing.md else 0.dp
-                )
+            val animatedStageSpacerHeight by animateDpAsState(
+                targetValue = if (restingSheetHeightPx > 0) restingSheetHeightDp + StudioSpacing.md else 0.dp,
+                animationSpec = if (isReduced) snap() else tween(StudioMotion.StandardDurationMs, easing = StudioMotion.EaseOutExpo),
+                label = "stage-spacer-height"
             )
+            Spacer(modifier = Modifier.height(animatedStageSpacerHeight))
             }
 
             // 2. Borderless Elevated Rounded Sheet Card (anchored at bottom; expands smoothly upward)
+            var handleDragOffsetY by remember { mutableFloatStateOf(0f) }
+            val currentOnCollapseSheet by rememberUpdatedState(onCollapseSheet)
+            val currentOnExpandSheet by rememberUpdatedState(onExpandSheet)
             Surface(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(StudioPalette.PillRadius),
                 color = c.sheetSurface,
                 border = if (c.isDark) BorderStroke(0.5.dp, c.hairline.copy(alpha = 0.4f)) else null,
-                shadowElevation = if (c.isDark) 0.dp else 10.dp,
+                shadowElevation = if (c.isDark) 0.dp else 8.dp,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .heightIn(max = maxSheetHeight)
+                    .graphicsLayer {
+                        translationY = handleDragOffsetY.coerceIn(-48f, 96f)
+                    }
                     .onGloballyPositioned { coords ->
                         if (!optionsExpanded && !printerListExpanded) {
                             restingSheetHeightPx = coords.size.height
@@ -1971,28 +2058,32 @@ class MainActivity : ComponentActivity() {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Drag handle pill (expands/collapses sheet via tap or vertical drag gesture)
-                    var handleDragOffsetY by remember { mutableFloatStateOf(0f) }
+                    // Drag handle pill (44dp touch target flush to top edge; tap or vertical drag)
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .pointerInput(isSheetCollapsed, showFullOptions, docInfo != null) {
+                            .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                            .semantics {
+                                contentDescription = if (isSheetCollapsed) "Expand controls sheet" else "Collapse controls sheet"
+                            }
+                            .pointerInput(Unit) {
                                 detectVerticalDragGestures(
                                     onDragStart = { handleDragOffsetY = 0f },
                                     onDragEnd = {
-                                        if (handleDragOffsetY > 36f) {
-                                            onCollapseSheet()
-                                        } else if (handleDragOffsetY < -36f) {
-                                            onExpandSheet()
+                                        if (handleDragOffsetY > 32f) {
+                                            currentOnCollapseSheet()
+                                        } else if (handleDragOffsetY < -32f) {
+                                            currentOnExpandSheet()
                                         }
                                         handleDragOffsetY = 0f
                                     },
                                     onDragCancel = { handleDragOffsetY = 0f },
-                                    onVerticalDrag = { _, dragAmount ->
+                                    onVerticalDrag = { change, dragAmount ->
+                                        change.consume()
                                         handleDragOffsetY += dragAmount
                                     }
                                 )
@@ -2002,14 +2093,16 @@ class MainActivity : ComponentActivity() {
                                     Modifier
                                         .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
                                         .bouncyClickable(targetScale = 0.98f, role = Role.Button, onClick = onToggleSheetCollapsed)
-                                        .padding(vertical = 4.dp)
-                                } else if (docInfo != null) {
+                                } else if (!isScannerMode && docInfo != null) {
                                     Modifier
                                         .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
                                         .bouncyClickable(targetScale = 0.98f, role = Role.Button, onClick = onToggleFullOptions)
-                                        .padding(vertical = 4.dp)
+                                } else if (isScannerMode) {
+                                    Modifier
+                                        .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
+                                        .bouncyClickable(targetScale = 0.98f, role = Role.Button, onClick = onToggleSheetCollapsed)
                                 } else {
-                                    Modifier.padding(vertical = 2.dp)
+                                    Modifier
                                 }
                             )
                     ) {
@@ -2029,11 +2122,7 @@ class MainActivity : ComponentActivity() {
                         label = "printer-chevron-rot"
                     )
                     val activeHeaderBg by animateColorAsState(
-                        targetValue = if (isScannerMode) {
-                            if (c.isDark) Color(0xFF14242A) else Color(0xFFEBF7F9)
-                        } else {
-                            c.paperCanvas
-                        },
+                        targetValue = if (isScannerMode) c.scanAccentSurface else c.paperCanvas,
                         animationSpec = if (isReduced) snap() else tween(StudioMotion.StandardDurationMs, easing = StudioMotion.EaseOutExpo),
                         label = "header-bg-color"
                     )
@@ -2078,7 +2167,7 @@ class MainActivity : ComponentActivity() {
                                             }
                                     ) {
                                         Column(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            modifier = Modifier.padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.sm),
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.Center
                                         ) {
@@ -2248,7 +2337,7 @@ class MainActivity : ComponentActivity() {
                                             }
                                     ) {
                                         Column(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            modifier = Modifier.padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.sm),
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.Center
                                         ) {
@@ -2276,10 +2365,9 @@ class MainActivity : ComponentActivity() {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
 
                     // Expandable inline printer/scanner switcher (with Refresh top-right & Add centered bottom)
-                    val activeDeviceMissing = if (isScannerMode) selectedScanner == null else selectedPrinter == null
                     val activeDiscoveryRunning = if (isScannerMode) isDiscoveringScanners else isScanning
                     AnimatedVisibility(
-                        visible = printerListExpanded || activeDeviceMissing,
+                        visible = printerListExpanded,
                         enter = if (isReduced) fadeIn(snap()) else fadeIn(tween(StudioMotion.StandardDurationMs, easing = StudioMotion.EaseOutExpo)) + expandVertically(StudioMotion.settleSpring()),
                         exit = if (isReduced) fadeOut(snap()) else fadeOut(tween(StudioMotion.QuickDurationMs)) + shrinkVertically(StudioMotion.settleSpring())
                     ) {
@@ -2293,7 +2381,7 @@ class MainActivity : ComponentActivity() {
                                 Text(
                                     text = if (isScannerMode) "DISCOVERED SCANNERS (eSCL)" else "DISCOVERED PRINTERS",
                                     style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = if (isScannerMode) scanAccent else c.accentPress
                                 )
                                 Surface(
@@ -2311,9 +2399,9 @@ class MainActivity : ComponentActivity() {
                                         )
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier.padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.sm),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(StudioSpacing.xs)
                                     ) {
                                         val refreshTint = if (isScannerMode) scanAccent else c.accentPressInk
                                         StudioIcons.Reset(
@@ -2362,7 +2450,7 @@ class MainActivity : ComponentActivity() {
                                                     }
                                             ) {
                                                 Row(
-                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                                    modifier = Modifier.padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.md),
                                                     horizontalArrangement = Arrangement.SpaceBetween,
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
@@ -2443,7 +2531,7 @@ class MainActivity : ComponentActivity() {
                                                 shape = CircleShape,
                                                 colors = ButtonDefaults.buttonColors(
                                                     containerColor = scanAccent,
-                                                    contentColor = if (c.isDark) Color(0xFF091418) else Color.White
+                                                    contentColor = c.scanOnAccent
                                                 ),
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
@@ -2483,7 +2571,7 @@ class MainActivity : ComponentActivity() {
                                                 }
                                         ) {
                                             Row(
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                                modifier = Modifier.padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.md),
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
@@ -2607,7 +2695,7 @@ class MainActivity : ComponentActivity() {
                                                 style = MaterialTheme.typography.labelSmall.tabular(),
                                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                                 color = if (selected) scanAccentInk else c.inkPrimary,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                modifier = Modifier.padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.sm)
                                             )
                                         }
                                     }
@@ -2644,7 +2732,7 @@ class MainActivity : ComponentActivity() {
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Medium,
                                             color = scanAccentInk,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                            modifier = Modifier.padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.sm)
                                         )
                                     }
                                     Surface(
@@ -2663,7 +2751,7 @@ class MainActivity : ComponentActivity() {
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Medium,
                                             color = scanAccentInk,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                            modifier = Modifier.padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.sm)
                                         )
                                     }
                                 }
@@ -2677,37 +2765,137 @@ class MainActivity : ComponentActivity() {
                                 horizontalArrangement = Arrangement.SpaceEvenly,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                SheetCircleAction(
-                                    label = "Import",
-                                    active = false,
-                                    activeColorSoft = scanAccentSoft,
-                                    activeColorInk = scanAccentInk,
-                                    activeBorderColor = scanAccent.copy(alpha = 0.45f),
-                                    onClick = { importScanImageLauncher.launch("image/*") }
-                                ) { tint -> StudioIcons.PhotoFrame(tint = tint, size = 20.dp) }
+                                var showShareFormatMenu by remember { mutableStateOf(false) }
+                                Box {
+                                    SheetCircleAction(
+                                        label = "Share",
+                                        active = scanPages.isNotEmpty(),
+                                        activeColorSoft = scanAccentSoft,
+                                        activeColorInk = scanAccentInk,
+                                        activeBorderColor = scanAccent.copy(alpha = 0.45f),
+                                        onClick = {
+                                            if (scanPages.isNotEmpty()) {
+                                                showShareFormatMenu = true
+                                            }
+                                        }
+                                    ) { tint -> StudioIcons.Share(tint = tint, size = 20.dp) }
+
+                                    DropdownMenu(
+                                        expanded = showShareFormatMenu,
+                                        onDismissRequest = { showShareFormatMenu = false },
+                                        containerColor = c.sheetSurface
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("Share as PDF", color = c.inkPrimary) },
+                                            onClick = {
+                                                showShareFormatMenu = false
+                                                shareScanPages("PDF")
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Share as JPEG", color = c.inkPrimary) },
+                                            onClick = {
+                                                showShareFormatMenu = false
+                                                shareScanPages("JPEG")
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Share as PNG", color = c.inkPrimary) },
+                                            onClick = {
+                                                showShareFormatMenu = false
+                                                shareScanPages("PNG")
+                                            }
+                                        )
+                                    }
+                                }
+
+                                var showSaveFormatMenu by remember { mutableStateOf(false) }
+                                Box {
+                                    SheetCircleAction(
+                                        label = "Save",
+                                        active = scanPages.isNotEmpty(),
+                                        activeColorSoft = scanAccentSoft,
+                                        activeColorInk = scanAccentInk,
+                                        activeBorderColor = scanAccent.copy(alpha = 0.45f),
+                                        onClick = {
+                                            if (scanPages.isNotEmpty()) {
+                                                showSaveFormatMenu = true
+                                            }
+                                        }
+                                    ) { tint -> StudioIcons.Document(tint = tint, size = 20.dp) }
+
+                                    DropdownMenu(
+                                        expanded = showSaveFormatMenu,
+                                        onDismissRequest = { showSaveFormatMenu = false },
+                                        containerColor = c.sheetSurface
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("Save as PDF", color = c.inkPrimary) },
+                                            onClick = {
+                                                showSaveFormatMenu = false
+                                                if (scanPages.isNotEmpty()) {
+                                                    exportScanPdfLauncher.launch("Scan_${System.currentTimeMillis()}.pdf")
+                                                }
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Save as JPEG", color = c.inkPrimary) },
+                                            onClick = {
+                                                showSaveFormatMenu = false
+                                                if (scanPages.size == 1) {
+                                                    exportScanJpegLauncher.launch("Scan_${System.currentTimeMillis()}.jpg")
+                                                } else if (scanPages.isNotEmpty()) {
+                                                    pendingScanImageIsPng = false
+                                                    exportScanImagesTreeLauncher.launch(null)
+                                                }
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Save as PNG", color = c.inkPrimary) },
+                                            onClick = {
+                                                showSaveFormatMenu = false
+                                                if (scanPages.size == 1) {
+                                                    exportScanPngLauncher.launch("Scan_${System.currentTimeMillis()}.png")
+                                                } else if (scanPages.isNotEmpty()) {
+                                                    pendingScanImageIsPng = true
+                                                    exportScanImagesTreeLauncher.launch(null)
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
 
                                 SheetCircleAction(
-                                    label = "Save PDF",
+                                    label = "Print",
                                     active = scanPages.isNotEmpty(),
                                     activeColorSoft = scanAccentSoft,
                                     activeColorInk = scanAccentInk,
                                     activeBorderColor = scanAccent.copy(alpha = 0.45f),
                                     onClick = {
                                         if (scanPages.isNotEmpty()) {
-                                            exportScanPdfLauncher.launch("Scan_${System.currentTimeMillis()}.pdf")
-                                        }
-                                    }
-                                ) { tint -> StudioIcons.Document(tint = tint, size = 20.dp) }
-
-                                SheetCircleAction(
-                                    label = "Print",
-                                    active = scanPages.isNotEmpty() && selectedPrinter != null,
-                                    activeColorSoft = scanAccentSoft,
-                                    activeColorInk = scanAccentInk,
-                                    activeBorderColor = scanAccent.copy(alpha = 0.45f),
-                                    onClick = {
-                                        if (scanPages.isNotEmpty() && selectedPrinter != null) {
-                                            onPrintScanBitmaps(scanPages.map { it.processedBitmap })
+                                            val bitmaps = scanPages.map { it.processedBitmap }
+                                            scope.launch {
+                                                val result = withContext(Dispatchers.IO) {
+                                                    runCatching {
+                                                        val stageDir = File(context.cacheDir, "openprint_staged").apply { mkdirs() }
+                                                        val pdfFile = File(stageDir, "Scan_${System.currentTimeMillis()}.pdf")
+                                                        DocumentScanProcessor.saveBitmapsAsPdf(
+                                                            context = context,
+                                                            bitmaps = bitmaps,
+                                                            outFile = pdfFile
+                                                        )
+                                                        pdfFile
+                                                    }
+                                                }
+                                                result.onSuccess { pdfFile ->
+                                                    if (isSheetCollapsed) onExpandSheet()
+                                                    isScannerMode = false
+                                                    onOpenScannedUri(Uri.fromFile(pdfFile))
+                                                }.onFailure { err ->
+                                                    scanStatusMessage = err.message ?: "Could not open scan in Print mode"
+                                                    scanStatusIsError = true
+                                                }
+                                            }
                                         }
                                     }
                                 ) { tint -> StudioIcons.Printer(tint = tint, size = 20.dp) }
@@ -2734,7 +2922,7 @@ class MainActivity : ComponentActivity() {
                                 selectedScanner == null -> "Waiting for a Scanner"
                                 else -> "Scan with ${selectedScanner.name}"
                             }
-                            val scanCtaFg = if (canScan) (if (c.isDark) Color(0xFF091418) else Color.White) else c.inkMuted
+                            val scanCtaFg = if (canScan) c.scanOnAccent else c.inkMuted
                             Button(
                                 onClick = {
                                     val ep = selectedScanner ?: return@Button
@@ -2840,7 +3028,7 @@ class MainActivity : ComponentActivity() {
                                         withStyle(SpanStyle(color = c.inkMuted, fontWeight = FontWeight.Medium)) {
                                             append("${options.paperSize.label} ")
                                         }
-                                        withStyle(SpanStyle(color = c.inkPrimary, fontWeight = FontWeight.Bold)) {
+                                        withStyle(SpanStyle(color = c.inkPrimary, fontWeight = FontWeight.SemiBold)) {
                                             append("$outputPageCount $pageWord")
                                         }
                                     },
@@ -2875,7 +3063,7 @@ class MainActivity : ComponentActivity() {
                                 Text(
                                     text = "${options.copies}×",
                                     style = MaterialTheme.typography.titleMedium.tabular(),
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = c.inkPrimary,
                                     modifier = Modifier.padding(horizontal = 2.dp)
                                 )
@@ -3027,7 +3215,7 @@ class MainActivity : ComponentActivity() {
                     val primaryFg = if (c.isDark) c.paperCanvas else c.sheetSurface
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(StudioSpacing.md),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Button(
@@ -3118,13 +3306,228 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
+    private fun UnifiedStagePreview(
+        itemCount: Int,
+        listState: LazyListState,
+        isScannerMode: Boolean,
+        itemKey: (Int) -> Any,
+        aspectForItem: (Int) -> Float,
+        onTapPage: () -> Unit,
+        onZoomChanged: (Boolean) -> Unit = {},
+        modifier: Modifier = Modifier,
+        pageContent: @Composable BoxScope.(Int) -> Unit
+    ) {
+        val c = StudioPalette.current
+        val density = LocalDensity.current
+        val isReduced = isReducedMotion()
+        val coroutineScope = rememberCoroutineScope()
+        val scaleAnim = remember { Animatable(1f) }
+        val offsetXAnim = remember { Animatable(0f) }
+        val isZoomed = scaleAnim.value > 1.02f
+        LaunchedEffect(isZoomed) {
+            onZoomChanged(isZoomed)
+        }
+        val scanAccent = c.scanAccent
+        val scanAccentSoft = c.scanAccentSoft
+        val scanAccentInk = c.scanAccentInk
+
+        fun resetZoom() {
+            coroutineScope.launch {
+                if (isReduced) {
+                    scaleAnim.snapTo(1f)
+                    offsetXAnim.snapTo(0f)
+                } else {
+                    val animSpec = spring<Float>(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    )
+                    launch { scaleAnim.animateTo(1f, animSpec) }
+                    launch { offsetXAnim.animateTo(0f, animSpec) }
+                }
+            }
+        }
+
+        BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+            val viewportWidthDp = maxWidth
+            val basePageWidthDp = (viewportWidthDp - StudioSpacing.lg * 2).coerceAtLeast(120.dp)
+            val zoomedPageWidthDp = basePageWidthDp * scaleAnim.value
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(isReduced, viewportWidthDp) {
+                        detectZoomPanGestures(
+                            canPanSingleFinger = { scaleAnim.value > 1.02f },
+                            onGesture = { _, pan, zoom ->
+                                val rawScale = scaleAnim.value * zoom
+                                val effectiveScale = PreviewGesturePhysics.calculateElasticScale(rawScale)
+                                val newMaxPanX = with(density) {
+                                    ((basePageWidthDp * effectiveScale - viewportWidthDp) / 2f)
+                                        .coerceAtLeast(0.dp)
+                                        .toPx()
+                                }
+                                val effectiveX = PreviewGesturePhysics.calculateElasticOffset(
+                                    offsetXAnim.value + pan.x,
+                                    -newMaxPanX,
+                                    newMaxPanX
+                                )
+                                listState.dispatchRawDelta(-pan.y)
+                                coroutineScope.launch {
+                                    scaleAnim.snapTo(effectiveScale)
+                                    offsetXAnim.snapTo(effectiveX)
+                                }
+                            },
+                            onGestureEnd = {
+                                coroutineScope.launch {
+                                    val targetScale = scaleAnim.value.coerceIn(1f, 5f)
+                                    val finalScale = if (targetScale <= 1.02f) 1f else targetScale
+                                    val targetMaxPanX = with(density) {
+                                        ((basePageWidthDp * finalScale - viewportWidthDp) / 2f)
+                                            .coerceAtLeast(0.dp)
+                                            .toPx()
+                                    }
+                                    val targetX = if (finalScale <= 1.02f) 0f else offsetXAnim.value.coerceIn(-targetMaxPanX, targetMaxPanX)
+                                    if (isReduced) {
+                                        scaleAnim.snapTo(finalScale)
+                                        offsetXAnim.snapTo(targetX)
+                                    } else {
+                                        val settleSpec = spring<Float>(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        )
+                                        launch { scaleAnim.animateTo(finalScale, settleSpec) }
+                                        launch { offsetXAnim.animateTo(targetX, settleSpec) }
+                                    }
+                                }
+                            }
+                        )
+                    }
+            ) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(StudioSpacing.md),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    contentPadding = PaddingValues(
+                        start = if (isZoomed) 0.dp else StudioSpacing.lg,
+                        end = if (isZoomed) 0.dp else StudioSpacing.lg,
+                        top = 16.dp,
+                        bottom = 56.dp
+                    )
+                ) {
+                    items(itemCount, key = itemKey) { idx ->
+                        val aspect = aspectForItem(idx)
+                        Surface(
+                            shape = RoundedCornerShape(2.dp),
+                            color = Color.White,
+                            shadowElevation = 6.dp,
+                            border = BorderStroke(1.dp, c.hairline),
+                            modifier = Modifier
+                                .requiredWidth(zoomedPageWidthDp)
+                                .aspectRatio(aspect)
+                                .graphicsLayer {
+                                    translationX = offsetXAnim.value
+                                }
+                                .pointerInput(isReduced, viewportWidthDp) {
+                                    detectTapGestures(
+                                        onTap = {
+                                            if (scaleAnim.value > 1.05f) {
+                                                resetZoom()
+                                            } else {
+                                                onTapPage()
+                                            }
+                                        },
+                                        onDoubleTap = { tapCenter ->
+                                            coroutineScope.launch {
+                                                val targetScale = if (scaleAnim.value > 1.2f) 1f else 2.5f
+                                                val targetMaxPanX = with(density) {
+                                                    ((basePageWidthDp * targetScale - viewportWidthDp) / 2f)
+                                                        .coerceAtLeast(0.dp)
+                                                        .toPx()
+                                                }
+                                                if (isReduced) {
+                                                    scaleAnim.snapTo(targetScale)
+                                                    offsetXAnim.snapTo(0f)
+                                                } else {
+                                                    val animSpec = spring<Float>(
+                                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                                        stiffness = Spring.StiffnessMediumLow
+                                                    )
+                                                    launch { scaleAnim.animateTo(targetScale, animSpec) }
+                                                    if (targetScale == 1f) {
+                                                        launch { offsetXAnim.animateTo(0f, animSpec) }
+                                                    } else {
+                                                        val targetX = (size.width / 2f - tapCenter.x).coerceIn(-targetMaxPanX, targetMaxPanX)
+                                                        launch { offsetXAnim.animateTo(targetX, animSpec) }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    )
+                                }
+                        ) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            pageContent(idx)
+
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isScannerMode) scanAccentSoft.copy(alpha = 0.94f) else c.sheetSurface.copy(alpha = 0.92f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isScannerMode) scanAccent.copy(alpha = 0.5f) else c.hairline
+                                ),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(8.dp)
+                            ) {
+                                Text(
+                                    text = "${idx + 1} / $itemCount",
+                                    style = MaterialTheme.typography.labelSmall.tabular(),
+                                    fontWeight = if (isScannerMode) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (isScannerMode) scanAccentInk else c.inkPrimary,
+                                    modifier = Modifier.padding(horizontal = StudioSpacing.sm, vertical = StudioSpacing.xs)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (scaleAnim.value > 1.05f) {
+                Surface(
+                    shape = CircleShape,
+                    color = c.accentPress,
+                    shadowElevation = if (c.isDark) 0.dp else 4.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = StudioSpacing.lg, end = StudioSpacing.lg)
+                        .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                        .clip(CircleShape)
+                        .bouncyClickable(targetScale = 0.95f, role = Role.Button, onClick = { resetZoom() })
+                ) {
+                    Text(
+                        text = "${String.format(java.util.Locale.US, "%.1f", scaleAnim.value)}× · Reset",
+                        style = MaterialTheme.typography.labelSmall.tabular(),
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (c.isDark) c.paperCanvas else Color.White,
+                        modifier = Modifier.padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.sm)
+                    )
+                }
+            }
+        }
+        }
+    }
+
+    @Composable
     private fun DocumentAllPagesVerticalPreview(
         docInfo: PageRenderer.DocumentInfo,
         selectedPageIndices: List<Int>,
         outputPageCount: Int,
         options: PrintJobOptions,
         secondaryIdBackBitmap: Bitmap?,
+        listState: LazyListState,
         onTapDocument: () -> Unit,
+        onZoomChanged: (Boolean) -> Unit = {},
         modifier: Modifier = Modifier
     ) {
         val c = StudioPalette.current
@@ -3132,91 +3535,268 @@ class MainActivity : ComponentActivity() {
         val neutralOptions = remember(options) {
             options.copy(brightness = 0, contrast = 0, saturation = 0)
         }
-        val toneFilter = remember(options.brightness, options.contrast, options.saturation) {
+        val toneFilter = remember(options.colorMode, options.brightness, options.contrast, options.saturation) {
             buildPreviewColorFilter(options)
         }
         val pageBitmaps = remember(docInfo, selectedPageIndices, neutralOptions, secondaryIdBackBitmap) {
             mutableStateMapOf<Int, Bitmap>()
         }
 
-        LazyColumn(
-            modifier = modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(StudioSpacing.md),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            contentPadding = PaddingValues(top = 4.dp, bottom = 56.dp)
-        ) {
-            items(outputPageCount, key = { it }) { idx ->
-                val cached = pageBitmaps[idx]
-                val bitmap by produceState<Bitmap?>(
-                    initialValue = cached,
-                    docInfo,
-                    selectedPageIndices,
-                    idx,
-                    neutralOptions,
-                    secondaryIdBackBitmap
-                ) {
-                    if (pageBitmaps[idx] == null && selectedPageIndices.isNotEmpty()) {
-                        val rendered = withContext(Dispatchers.IO) {
-                            runCatching {
-                                PageRenderer.renderComposedPageBitmap(
-                                    info = docInfo,
-                                    selectedPageIndices = selectedPageIndices,
-                                    outputPageIndex = idx,
-                                    options = neutralOptions,
-                                    maxEdgePx = 1400,
-                                    secondaryIdBackBitmap = secondaryIdBackBitmap
-                                )
-                            }.getOrNull()
-                        }
-                        if (rendered != null) {
-                            pageBitmaps[idx] = rendered
-                            value = rendered
-                        }
+        UnifiedStagePreview(
+            itemCount = outputPageCount,
+            listState = listState,
+            isScannerMode = false,
+            itemKey = { it },
+            aspectForItem = { paperAspect },
+            onTapPage = onTapDocument,
+            onZoomChanged = onZoomChanged,
+            modifier = modifier
+        ) { idx ->
+            val cached = pageBitmaps[idx]
+            val bitmap by produceState<Bitmap?>(
+                initialValue = cached,
+                docInfo,
+                selectedPageIndices,
+                idx,
+                neutralOptions,
+                secondaryIdBackBitmap
+            ) {
+                if (pageBitmaps[idx] == null && selectedPageIndices.isNotEmpty()) {
+                    val rendered = withContext(Dispatchers.IO) {
+                        runCatching {
+                            PageRenderer.renderComposedPageBitmap(
+                                info = docInfo,
+                                selectedPageIndices = selectedPageIndices,
+                                outputPageIndex = idx,
+                                options = neutralOptions,
+                                maxEdgePx = 1400,
+                                secondaryIdBackBitmap = secondaryIdBackBitmap
+                            )
+                        }.getOrNull()
+                    }
+                    if (rendered != null) {
+                        pageBitmaps[idx] = rendered
+                        value = rendered
                     }
                 }
+            }
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(paperAspect)
-                        .clip(RoundedCornerShape(StudioPalette.ControlRadius))
-                        .background(Color.White)
-                        .border(1.dp, c.hairline, RoundedCornerShape(StudioPalette.ControlRadius))
-                        .bouncyClickable(targetScale = 0.99f, role = Role.Button, onClick = onTapDocument),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val pageBmp = bitmap
-                    if (pageBmp != null) {
-                        Image(
-                            bitmap = pageBmp.asImageBitmap(),
-                            contentDescription = "Page ${idx + 1} of $outputPageCount",
-                            contentScale = ContentScale.Fit,
-                            colorFilter = toneFilter,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        CircularProgressIndicator(
-                            color = c.accentPress,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
+            val pageBmp = bitmap
+            if (pageBmp != null) {
+                Image(
+                    bitmap = pageBmp.asImageBitmap(),
+                    contentDescription = "Page ${idx + 1} of $outputPageCount",
+                    contentScale = ContentScale.Fit,
+                    colorFilter = toneFilter,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                CircularProgressIndicator(
+                    color = c.accentPress,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+    }
 
-                    Surface(
-                        shape = CircleShape,
-                        color = c.sheetSurface.copy(alpha = 0.92f),
-                        border = BorderStroke(1.dp, c.hairline),
+    @Composable
+    private fun StageScanBedAnimation(
+        phaseText: String,
+        modifier: Modifier = Modifier
+    ) {
+        val c = StudioPalette.current
+        val context = LocalContext.current
+        val isReduced = remember(context) { context.isReducedMotionEnabled() }
+        val sweepFraction = if (isReduced) {
+            0.45f
+        } else {
+            val transition = rememberInfiniteTransition(label = "scan_bed_sweep")
+            transition.animateFloat(
+                initialValue = 0.08f,
+                targetValue = 0.92f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1600, easing = LinearEasing),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "scan_beam_y"
+            ).value
+        }
+
+        Column(
+            modifier = modifier.padding(horizontal = StudioSpacing.lg),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(StudioSpacing.md)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(StudioPalette.CardRadius),
+                color = c.sheetSurface,
+                border = BorderStroke(1.dp, c.hairline),
+                shadowElevation = if (c.isDark) 0.dp else 4.dp,
+                modifier = Modifier
+                    .heightIn(max = 220.dp)
+                    .aspectRatio(0.74f)
+            ) {
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val bedHeightPx = with(LocalDensity.current) { maxHeight.toPx() }
+                    val beamHeightDp = 44.dp
+                    val beamHeightPx = with(LocalDensity.current) { beamHeightDp.toPx() }
+                    val travelPx = (bedHeightPx - beamHeightPx).coerceAtLeast(0f)
+
+                    // Subtle document skeleton lines inside the flatbed preview
+                    Column(
                         modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(8.dp)
+                            .fillMaxSize()
+                            .padding(StudioSpacing.lg),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        repeat(6) { idx ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(if (idx == 0) 0.55f else if (idx == 5) 0.7f else 1f)
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(c.hairline.copy(alpha = 0.55f))
+                            )
+                        }
+                    }
+
+                    // Moving flatbed scan beam
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(beamHeightDp)
+                            .graphicsLayer {
+                                translationY = travelPx * sweepFraction
+                            }
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        c.scanAccent.copy(alpha = 0.22f),
+                                        c.scanAccent,
+                                        c.scanAccent.copy(alpha = 0.22f),
+                                        Color.Transparent
+                                    )
+                                )
+                            )
+                    )
+                }
+            }
+
+            Text(
+                text = phaseText,
+                style = MaterialTheme.typography.bodySmall,
+                color = c.inkMuted,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+
+    @Composable
+    private fun StagePrintProgressOverlay(
+        jobState: JobState,
+        modifier: Modifier = Modifier
+    ) {
+        val c = StudioPalette.current
+        val context = LocalContext.current
+        val isReduced = remember(context) { context.isReducedMotionEnabled() }
+
+        val targetFraction: Float? = when (jobState) {
+            is JobState.Preparing -> null
+            is JobState.Sending -> jobState.progress.coerceIn(0f, 1f)
+            is JobState.PrinterProcessing -> {
+                val p = jobState.progress
+                val completed = jobState.pagesCompleted
+                val total = jobState.totalPages
+                when {
+                    p != null -> p.coerceIn(0f, 1f)
+                    completed != null && total != null && total > 0 ->
+                        (completed.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                    else -> null
+                }
+            }
+            else -> null
+        }
+
+        val animatedFraction by animateFloatAsState(
+            targetValue = targetFraction ?: 0f,
+            animationSpec = if (isReduced) snap() else tween(durationMillis = 220),
+            label = "stage_print_progress"
+        )
+
+        val statusLabel = when (jobState) {
+            is JobState.Preparing -> jobState.detail.ifBlank { "Preparing job…" }
+            is JobState.Sending -> {
+                val pct = (jobState.progress.coerceIn(0f, 1f) * 100).toInt()
+                "Sending page ${jobState.page}/${jobState.totalPages} · $pct%"
+            }
+            is JobState.PrinterProcessing -> {
+                val completed = jobState.pagesCompleted
+                val total = jobState.totalPages
+                if (completed != null && total != null && total > 0) {
+                    "Printing · Page $completed/$total"
+                } else {
+                    jobState.detail.ifBlank { "Printing on device…" }
+                }
+            }
+            else -> ""
+        }
+
+        Surface(
+            shape = RoundedCornerShape(StudioPalette.ControlRadius),
+            color = c.sheetSurface.copy(alpha = 0.94f),
+            border = BorderStroke(1.dp, c.hairline),
+            shadowElevation = if (c.isDark) 0.dp else 4.dp,
+            modifier = modifier.widthIn(max = 300.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.labelMedium.tabular(),
+                        fontWeight = FontWeight.Medium,
+                        color = c.inkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (targetFraction != null) {
+                        Spacer(Modifier.width(StudioSpacing.sm))
                         Text(
-                            text = "${idx + 1} / $outputPageCount",
+                            text = "${(animatedFraction * 100).toInt()}%",
                             style = MaterialTheme.typography.labelSmall.tabular(),
-                            color = c.inkPrimary,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            fontWeight = FontWeight.SemiBold,
+                            color = c.accentPress
                         )
                     }
+                }
+                if (targetFraction != null) {
+                    LinearProgressIndicator(
+                        progress = { animatedFraction },
+                        color = c.accentPress,
+                        trackColor = c.hairline,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(CircleShape)
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        color = c.accentPress,
+                        trackColor = c.hairline,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(CircleShape)
+                    )
                 }
             }
         }
@@ -3453,7 +4033,7 @@ class MainActivity : ComponentActivity() {
                                         .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
                                         .padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.xs),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(StudioSpacing.xs)
                                 ) {
                                     Text(
                                         text = if (expanded) "Hide (${printers.size})" else "Switch (${printers.size})",
@@ -3598,9 +4178,9 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(6.dp)
-                            .clip(RoundedCornerShape(3.dp))
+                            .clip(RoundedCornerShape(2.dp))
                             .background(c.sheetSurface)
-                            .border(0.5.dp, c.hairline, RoundedCornerShape(3.dp))
+                            .border(0.5.dp, c.hairline, RoundedCornerShape(2.dp))
                     ) {
                         Box(
                             modifier = Modifier
@@ -3625,8 +4205,8 @@ class MainActivity : ComponentActivity() {
         docInfo: PageRenderer.DocumentInfo?,
         docLoading: Boolean,
         docError: String?,
-        previewBitmap: Bitmap?,
-        previewLoading: Boolean,
+        previewBitmap: Bitmap? = null,
+        previewLoading: Boolean = false,
         pageIndex: Int,
         outputPageCount: Int,
         options: PrintJobOptions,
@@ -3820,7 +4400,7 @@ class MainActivity : ComponentActivity() {
                             Text(
                                 text = err.title,
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 color = c.alertVenetian
                             )
                             Text(
@@ -3843,7 +4423,7 @@ class MainActivity : ComponentActivity() {
                                         Text(
                                             text = "What to do:",
                                             style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
+                                            fontWeight = FontWeight.SemiBold,
                                             color = c.accentPressInk
                                         )
                                         Text(
@@ -4111,7 +4691,7 @@ class MainActivity : ComponentActivity() {
                                             .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
                                             .padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.xs),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(StudioSpacing.xs)
                                     ) {
                                         StudioIcons.Rotate(tint = c.accentPressInk, size = 12.dp)
                                         Text(
@@ -4286,6 +4866,7 @@ class MainActivity : ComponentActivity() {
         onInspectZoom: () -> Unit,
         modifier: Modifier = Modifier
     ) {
+        val c = StudioPalette.current
         val density = LocalDensity.current
         val isReduced = isReducedMotion()
         var displayedPageIndex by remember { mutableIntStateOf(pageIndex) }
@@ -4451,15 +5032,15 @@ class MainActivity : ComponentActivity() {
                                     Brush.horizontalGradient(
                                         colors = if (isForward) {
                                             listOf(
-                                                Color.Black.copy(alpha = shadowAlpha),
-                                                Color.Black.copy(alpha = shadowAlpha * 0.3f),
+                                                c.inkPrimary.copy(alpha = shadowAlpha),
+                                                c.inkPrimary.copy(alpha = shadowAlpha * 0.3f),
                                                 Color.Transparent
                                             )
                                         } else {
                                             listOf(
                                                 Color.Transparent,
-                                                Color.Black.copy(alpha = shadowAlpha * 0.3f),
-                                                Color.Black.copy(alpha = shadowAlpha)
+                                                c.inkPrimary.copy(alpha = shadowAlpha * 0.3f),
+                                                c.inkPrimary.copy(alpha = shadowAlpha)
                                             )
                                         }
                                     )
@@ -4498,7 +5079,7 @@ class MainActivity : ComponentActivity() {
                                         brush = Brush.horizontalGradient(
                                             colors = listOf(
                                                 Color.Transparent,
-                                                Color.Black.copy(alpha = 0.32f * lift),
+                                                c.inkPrimary.copy(alpha = 0.32f * lift),
                                                 Color.Transparent
                                             ),
                                             startX = (ridgeX - ridgeWidth).coerceAtLeast(0f),
@@ -4928,7 +5509,7 @@ class MainActivity : ComponentActivity() {
                             OutlinedButton(
                                 onClick = onPrevPage,
                                 enabled = pageIndex > 0,
-                                shape = RoundedCornerShape(20.dp),
+                                shape = RoundedCornerShape(StudioPalette.SheetRadius),
                                 border = BorderStroke(
                                     1.dp,
                                     if (pageIndex > 0) c.hairline else c.hairline.copy(alpha = 0.5f)
@@ -4964,7 +5545,7 @@ class MainActivity : ComponentActivity() {
                                     Text(
                                         text = "${pageIndex + 1} / $outputPageCount",
                                         style = MaterialTheme.typography.labelMedium.tabular(),
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = c.inkPrimary
                                     )
 
@@ -5001,7 +5582,7 @@ class MainActivity : ComponentActivity() {
                             OutlinedButton(
                                 onClick = onNextPage,
                                 enabled = pageIndex < outputPageCount - 1,
-                                shape = RoundedCornerShape(20.dp),
+                                shape = RoundedCornerShape(StudioPalette.SheetRadius),
                                 border = BorderStroke(
                                     1.dp,
                                     if (pageIndex < outputPageCount - 1) c.hairline else c.hairline.copy(alpha = 0.5f)
@@ -5069,7 +5650,7 @@ class MainActivity : ComponentActivity() {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(StudioSpacing.md),
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.weight(1f)
                         ) {
@@ -5086,7 +5667,7 @@ class MainActivity : ComponentActivity() {
                                 Text(
                                     text = "Print Web Page",
                                     style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = c.inkPrimary
                                 )
                                 Text(
@@ -5169,7 +5750,7 @@ class MainActivity : ComponentActivity() {
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(StudioSpacing.md),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 CircularProgressIndicator(
@@ -5196,7 +5777,7 @@ class MainActivity : ComponentActivity() {
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(StudioSpacing.md)
                     ) {
                         StudioSecondaryButton(
                             label = "Cancel",
@@ -5907,7 +6488,7 @@ class MainActivity : ComponentActivity() {
                     .fillMaxWidth()
                     .then(if (applyNavPadding) Modifier.navigationBarsPadding() else Modifier)
                     .padding(horizontal = StudioSpacing.lg, vertical = StudioSpacing.md),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(StudioSpacing.md)
             ) {
                 AnimatedVisibility(
                     visible = jobState != JobState.Idle,
@@ -5929,7 +6510,7 @@ class MainActivity : ComponentActivity() {
                     if (showPrimaryPrintButton && printer != null && docInfo != null) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(StudioSpacing.md)
                         ) {
                             Button(
                                 onClick = onPrint,
@@ -6134,7 +6715,7 @@ class MainActivity : ComponentActivity() {
                             Text(
                                 text = headline,
                                 style = MaterialTheme.typography.titleSmall.tabular(),
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 color = accentInk,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -6178,7 +6759,7 @@ class MainActivity : ComponentActivity() {
                                     Text(
                                         text = "${(animatedProgress * 100).toInt()}%",
                                         style = MaterialTheme.typography.labelMedium.tabular(),
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = accentInk,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
@@ -6244,7 +6825,7 @@ class MainActivity : ComponentActivity() {
                             Text(
                                 text = activeJobTitle?.let { "Printed $it" } ?: "Print Job Completed",
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 color = readyFg,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -6294,7 +6875,7 @@ class MainActivity : ComponentActivity() {
                                     Text(
                                         text = "Done",
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = readyFg
                                     )
                                 }
@@ -6326,7 +6907,7 @@ class MainActivity : ComponentActivity() {
                             Text(
                                 text = "Print Job Cancelled",
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 color = c.inkPrimary
                             )
                             Text(
@@ -6356,7 +6937,7 @@ class MainActivity : ComponentActivity() {
                                     Text(
                                         text = "Retry",
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = c.accentPressInk
                                     )
                                 }
@@ -6405,7 +6986,7 @@ class MainActivity : ComponentActivity() {
                             Text(
                                 text = errorInfo.title,
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 color = c.alertVenetian,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -6430,7 +7011,7 @@ class MainActivity : ComponentActivity() {
                                     Text(
                                         text = "Retry",
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = c.accentPressInk
                                     )
                                 }
@@ -6473,14 +7054,14 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.sm),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
                                     text = "What to do:",
                                     style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = c.accentPressInk
                                 )
                                 Text(
@@ -6548,7 +7129,7 @@ class MainActivity : ComponentActivity() {
                             Text(
                                 text = "Print Queue",
                                 style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 color = c.inkPrimary
                             )
                             Text(
@@ -6603,16 +7184,17 @@ class MainActivity : ComponentActivity() {
                             icon = { tint -> StudioIcons.Queue(tint = tint, size = 26.dp) }
                         )
                     } else {
-                        Column(
+                        LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .weight(1f, fill = false)
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                .weight(1f, fill = false),
+                            verticalArrangement = Arrangement.spacedBy(StudioSpacing.md)
                         ) {
                             if (activeJobs.isNotEmpty()) {
-                                StudioSectionLabel(text = "Printing Now")
-                                activeJobs.forEach { item ->
+                                item(key = "header_active") {
+                                    StudioSectionLabel(text = "Printing Now")
+                                }
+                                items(activeJobs, key = { "active_${it.id}" }) { item ->
                                     val prog = computeUnifiedJobProgress(item.jobState)
                                     Surface(
                                         shape = RoundedCornerShape(StudioPalette.ControlRadius),
@@ -6654,7 +7236,7 @@ class MainActivity : ComponentActivity() {
                                                         Text(
                                                             text = "${(prog * 100).toInt()}%",
                                                             style = MaterialTheme.typography.labelMedium.tabular(),
-                                                            fontWeight = FontWeight.Bold,
+                                                            fontWeight = FontWeight.SemiBold,
                                                             color = c.accentPressInk
                                                         )
                                                     }
@@ -6676,7 +7258,7 @@ class MainActivity : ComponentActivity() {
                                                             Text(
                                                                 text = "Cancel",
                                                                 style = MaterialTheme.typography.labelSmall,
-                                                                fontWeight = FontWeight.Bold,
+                                                                fontWeight = FontWeight.SemiBold,
                                                                 color = c.alertVenetian
                                                             )
                                                         }
@@ -6705,8 +7287,10 @@ class MainActivity : ComponentActivity() {
                             }
 
                             if (queuedJobs.isNotEmpty()) {
-                                StudioSectionLabel(text = "Up Next (${queuedJobs.size})")
-                                queuedJobs.forEachIndexed { idx, item ->
+                                item(key = "header_queued") {
+                                    StudioSectionLabel(text = "Up Next (${queuedJobs.size})")
+                                }
+                                itemsIndexed(queuedJobs, key = { _, it -> "queued_${it.id}" }) { idx, item ->
                                     Surface(
                                         shape = RoundedCornerShape(StudioPalette.ControlRadius),
                                         color = c.paperCanvas,
@@ -6725,7 +7309,7 @@ class MainActivity : ComponentActivity() {
                                                 Text(
                                                     text = "#${idx + 1}",
                                                     style = MaterialTheme.typography.labelSmall.tabular(),
-                                                    fontWeight = FontWeight.Bold,
+                                                    fontWeight = FontWeight.SemiBold,
                                                     color = c.inkMuted,
                                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
                                                 )
@@ -6771,8 +7355,10 @@ class MainActivity : ComponentActivity() {
                             }
 
                             if (finishedJobs.isNotEmpty()) {
-                                StudioSectionLabel(text = "Recent")
-                                finishedJobs.forEach { item ->
+                                item(key = "header_recent") {
+                                    StudioSectionLabel(text = "Recent")
+                                }
+                                items(finishedJobs, key = { "done_${it.id}" }) { item ->
                                     val badgeTone = when (item.status) {
                                         QueuedJobStatus.COMPLETED -> StudioBadgeTone.Ready
                                         QueuedJobStatus.FAILED -> StudioBadgeTone.Alert
@@ -6844,7 +7430,7 @@ class MainActivity : ComponentActivity() {
                                                     Text(
                                                         text = if (item.status == QueuedJobStatus.COMPLETED) "Reprint" else "Retry",
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        fontWeight = FontWeight.Bold,
+                                                        fontWeight = FontWeight.SemiBold,
                                                         color = c.accentPressInk
                                                     )
                                                 }
