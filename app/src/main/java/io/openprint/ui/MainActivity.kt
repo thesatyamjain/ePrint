@@ -1893,11 +1893,9 @@ class MainActivity : ComponentActivity() {
                                         modifier = stagePreviewModifier
                                     )
                                     if (isPrinting) {
-                                        StagePrintProgressOverlay(
+                                        StagePrintPassOverlay(
                                             jobState = jobState,
-                                            modifier = Modifier
-                                                .align(Alignment.BottomCenter)
-                                                .padding(bottom = StudioSpacing.md, start = StudioSpacing.md, end = StudioSpacing.md)
+                                            modifier = Modifier.fillMaxSize()
                                         )
                                     }
                                 }
@@ -3693,111 +3691,60 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Subtle print-head sweep over the stage while printing; progress details live in JobProgressConsole. */
     @Composable
-    private fun StagePrintProgressOverlay(
+    private fun StagePrintPassOverlay(
         jobState: JobState,
         modifier: Modifier = Modifier
     ) {
         val c = StudioPalette.current
-        val context = LocalContext.current
-        val isReduced = remember(context) { context.isReducedMotionEnabled() }
+        val isReduced = isReducedMotion()
+        val beamColor = if (jobState is JobState.PrinterProcessing) c.readyPine else c.accentPress
+        var stageHeightPx by remember { mutableIntStateOf(0) }
+        val beamHeightDp = 40.dp
+        val beamHeightPx = with(LocalDensity.current) { beamHeightDp.toPx() }
+        val travelPx = (stageHeightPx - beamHeightPx).coerceAtLeast(0f)
 
-        val targetFraction: Float? = when (jobState) {
-            is JobState.Preparing -> null
-            is JobState.Sending -> jobState.progress.coerceIn(0f, 1f)
-            is JobState.PrinterProcessing -> {
-                val p = jobState.progress
-                val completed = jobState.pagesCompleted
-                val total = jobState.totalPages
-                when {
-                    p != null -> p.coerceIn(0f, 1f)
-                    completed != null && total != null && total > 0 ->
-                        (completed.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-                    else -> null
-                }
-            }
-            else -> null
+        val sweepFraction = if (isReduced) {
+            0.5f
+        } else {
+            val transition = rememberInfiniteTransition(label = "print_pass_sweep")
+            transition.animateFloat(
+                initialValue = 0.04f,
+                targetValue = 0.96f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1500, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart
+                ),
+                label = "print_beam_y"
+            ).value
         }
 
-        val animatedFraction by animateFloatAsState(
-            targetValue = targetFraction ?: 0f,
-            animationSpec = if (isReduced) snap() else tween(durationMillis = 220),
-            label = "stage_print_progress"
-        )
-
-        val statusLabel = when (jobState) {
-            is JobState.Preparing -> jobState.detail.ifBlank { "Preparing job…" }
-            is JobState.Sending -> {
-                val pct = (jobState.progress.coerceIn(0f, 1f) * 100).toInt()
-                "Sending page ${jobState.page}/${jobState.totalPages} · $pct%"
-            }
-            is JobState.PrinterProcessing -> {
-                val completed = jobState.pagesCompleted
-                val total = jobState.totalPages
-                if (completed != null && total != null && total > 0) {
-                    "Printing · Page $completed/$total"
-                } else {
-                    jobState.detail.ifBlank { "Printing on device…" }
-                }
-            }
-            else -> ""
-        }
-
-        Surface(
-            shape = RoundedCornerShape(StudioPalette.ControlRadius),
-            color = c.sheetSurface.copy(alpha = 0.94f),
-            border = BorderStroke(1.dp, c.hairline),
-            shadowElevation = if (c.isDark) 0.dp else 4.dp,
-            modifier = modifier.widthIn(max = 300.dp)
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .onSizeChanged { stageHeightPx = it.height }
         ) {
-            Column(
-                modifier = Modifier.padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.sm),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = statusLabel,
-                        style = MaterialTheme.typography.labelMedium.tabular(),
-                        fontWeight = FontWeight.Medium,
-                        color = c.inkPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (targetFraction != null) {
-                        Spacer(Modifier.width(StudioSpacing.sm))
-                        Text(
-                            text = "${(animatedFraction * 100).toInt()}%",
-                            style = MaterialTheme.typography.labelSmall.tabular(),
-                            fontWeight = FontWeight.SemiBold,
-                            color = c.accentPress
+            if (stageHeightPx > 0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(beamHeightDp)
+                        .graphicsLayer {
+                            translationY = travelPx * sweepFraction
+                        }
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    beamColor.copy(alpha = 0.16f),
+                                    beamColor.copy(alpha = 0.65f),
+                                    beamColor.copy(alpha = 0.16f),
+                                    Color.Transparent
+                                )
+                            )
                         )
-                    }
-                }
-                if (targetFraction != null) {
-                    LinearProgressIndicator(
-                        progress = { animatedFraction },
-                        color = c.accentPress,
-                        trackColor = c.hairline,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(4.dp)
-                            .clip(CircleShape)
-                    )
-                } else {
-                    LinearProgressIndicator(
-                        color = c.accentPress,
-                        trackColor = c.hairline,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(4.dp)
-                            .clip(CircleShape)
-                    )
-                }
+                )
             }
         }
     }
