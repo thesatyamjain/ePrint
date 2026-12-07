@@ -3842,6 +3842,11 @@ class MainActivity : ComponentActivity() {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xFF303338), Color(0xFF1D1F23))
+                            )
+                        )
                         .padding(horizontal = 10.dp),
                     contentAlignment = Alignment.CenterStart
                 ) {
@@ -3851,14 +3856,33 @@ class MainActivity : ComponentActivity() {
                             .clip(CircleShape)
                             .background(headColor)
                     )
+                    // Recessed paper-feed slot with left/right pinch rollers
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth(0.78f)
-                            .height(4.dp)
+                            .height(5.dp)
                             .clip(RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp))
                             .background(Color(0xFF0E0F11))
-                    )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            repeat(2) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(12.dp)
+                                        .height(3.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF4B5058))
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -3871,11 +3895,18 @@ class MainActivity : ComponentActivity() {
             Surface(
                 shape = RoundedCornerShape(bottomStart = 3.dp, bottomEnd = 3.dp),
                 color = Color.White,
-                shadowElevation = 6.dp,
+                shadowElevation = 8.dp,
                 border = BorderStroke(1.dp, c.hairline),
                 modifier = Modifier
                     .fillMaxHeight()
                     .aspectRatio(paperAspect, matchHeightConstraintsFirst = true)
+                    .graphicsLayer {
+                        if (!isReduced) {
+                            rotationX = 6f
+                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
+                            cameraDistance = 12f * density.density
+                        }
+                    }
                     .onSizeChanged {
                         sheetWidthPx = it.width
                         sheetHeightPx = it.height
@@ -3959,7 +3990,7 @@ class MainActivity : ComponentActivity() {
                                 )
                         )
 
-                        // Metallic carriage guide rod
+                        // Metallic brushed-steel carriage guide rod
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopStart)
@@ -3968,7 +3999,14 @@ class MainActivity : ComponentActivity() {
                                 .graphicsLayer {
                                     translationY = yPx + (carriageHeightPx / 2f) - 1.5f
                                 }
-                                .background(Color(0xFF8C929C).copy(alpha = 0.72f))
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color(0xFFD2D6DC).copy(alpha = 0.85f),
+                                            Color(0xFF7B818B).copy(alpha = 0.85f)
+                                        )
+                                    )
+                                )
                         )
 
                         // Multi-part printhead carriage block moving left <-> right across the paper
