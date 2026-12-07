@@ -1,33 +1,23 @@
 # Changelog
 
-All notable changes to **OpenPrint** will be documented in this file.
-
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+All notable updates to **OpenPrint** are listed here in plain, easy-to-read language.
 
 ## [Unreleased]
 
 ## [0.1.0] - 2026-12-07
 
-### Added
-- **Over-the-Air (OTA) Updates:** GitHub Releases updater with SemVer comparison, 24-hour rate-limited background checks, manual update check & auto-check toggle in Print Settings, SHA-256 checksum verification, APK signing-certificate verification, and Android `FileProvider` install flow.
-- **Real-Time Printhead Preview:** Live printhead carriage and progressive ink-reveal animation over the selected paper size and orientation during printing (`Preparing`, `Sending`, `PrinterProcessing`), with reduced-motion support.
-- **Multi-Protocol Print & Scan Engines:** IPP/IPPS, ESC/P-R, URF (Apple Raster), PCL5, PostScript, ESC/POS, USB OTG, Bluetooth SPP, and eSCL network scanning with page reordering.
-- **Android System Print Service:** System-wide `OpenPrintService` integration for printing from Chrome, Drive, Files, and Photos.
-- **Dynamic Print & Scan Stage:** Collapsible controls sheet, pinch-to-zoom document preview, 3D paper turn/duplex flip preview, and printer tools/maintenance sheet.
-- **CI/CD & Release Automation:** Automated build checks and GitHub Release publishing workflow with SHA-256 binary checksums.
+### What's New
+- **Automatic App Updates:** OpenPrint can now check for new versions and let you download and install updates right inside the app (with built-in security verification). You can also check manually anytime in **Print Settings**.
+- **Live Printing Preview:** While printing, you can watch a live printhead sweep across your selected paper size as each page prints.
+- **Broad Printer & Scanner Support:** Print over Wi-Fi, USB, or Bluetooth across popular home and office printers, and scan multi-page documents from network scanners with easy page reordering.
+- **Print from Any App:** Use OpenPrint directly from Android's system print menu in Chrome, Drive, Files, and Photos.
+- **Interactive Document Preview:** Pinch to zoom, flip through pages with realistic page-turn animations, and collapse or expand the print controls whenever you need more space.
 
-### Changed
-- **Studio Theme & Icons:** Migrated `StudioIcons` to vector drawables and refined surface, motion, and WCAG touch-target rhythm.
-- **Print Progress UI:** Consolidated duplicate stage progress overlay into `JobProgressConsole` while keeping live carriage feedback on the stage.
-
-### Fixed
-- **Stage Layout & Recomposition:** Replaced nested `BoxWithConstraints` subcomposition wrappers in `PrintStageAndSheet` with `Box` + `onSizeChanged` so document loading, `Cancel`, and `Clear` updates render immediately without collapsing the sheet.
-- **Printer Dropdown:** Fixed printer/scanner dropdown toggle when no device is currently discovered.
-- **IPP Job Attributes:** Separated `includeSides` flag and capability-gated IPP job attributes for broader printer compatibility.
-
-### Performance
-- **ESC/P-R Raster Encoding:** Trimmed leading/trailing white bands and optimized page rendering.
+### Improvements & Fixes
+- **Instant Document Loading & Clearing:** Fixed an issue where opening, cancelling, or clearing a document didn't update on screen until you dragged the bottom controls sheet down.
+- **Printer List Toggle:** Fixed the printer dropdown button so you can open and close the printer list even when no printer is connected yet.
+- **Cleaner Print Progress:** Removed duplicate progress bars while printing so status and page counts stay clear in one place.
+- **Better Two-Sided & Faster Printing:** Improved printer compatibility for two-sided jobs and sped up page preparation by skipping blank white margins.
 
 [unreleased]: https://github.com/thesatyamjain/ePrint/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/thesatyamjain/ePrint/releases/tag/v0.1.0
