@@ -3818,19 +3818,58 @@ class MainActivity : ComponentActivity() {
         val headColor = if (jobState is JobState.PrinterProcessing) c.readyPine else c.accentPress
         var sheetWidthPx by remember { mutableIntStateOf(0) }
         var sheetHeightPx by remember { mutableIntStateOf(0) }
-        val carriageWidthDp = 30.dp
-        val carriageHeightDp = 10.dp
+        val carriageWidthDp = 38.dp
+        val carriageHeightDp = 14.dp
         val carriageWidthPx = with(density) { carriageWidthDp.toPx() }
         val carriageHeightPx = with(density) { carriageHeightDp.toPx() }
 
-        Box(
+        Column(
             modifier = modifier
                 .fillMaxSize()
-                .padding(horizontal = StudioSpacing.lg, vertical = StudioSpacing.md),
-            contentAlignment = Alignment.Center
+                .padding(horizontal = StudioSpacing.lg, vertical = StudioSpacing.sm),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            // Realistic printer chassis / paper-feed lip with status LED
             Surface(
-                shape = RoundedCornerShape(3.dp),
+                shape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp, bottomStart = 3.dp, bottomEnd = 3.dp),
+                color = Color(0xFF232528),
+                border = BorderStroke(1.dp, Color(0xFF3A3D42)),
+                shadowElevation = 4.dp,
+                modifier = Modifier
+                    .fillMaxWidth(0.76f)
+                    .height(22.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(headColor)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth(0.78f)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp))
+                            .background(Color(0xFF0E0F11))
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.TopCenter
+            ) {
+            Surface(
+                shape = RoundedCornerShape(bottomStart = 3.dp, bottomEnd = 3.dp),
                 color = Color.White,
                 shadowElevation = 6.dp,
                 border = BorderStroke(1.dp, c.hairline),
@@ -3881,26 +3920,63 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    // Active printhead carriage rail + moving ink head
+                    // Top paper-exit shadow where sheet emerges from printer slot
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.Black.copy(alpha = 0.14f), Color.Transparent)
+                                )
+                            )
+                    )
+
+                    // Active metallic carriage guide rail + multi-part printhead + nozzle glow
                     if (sheetHeightPx > 0 && sheetWidthPx > 0) {
                         val yPx = (sheetHeightPx * animatedPassY.coerceIn(0f, 1f))
                             .coerceIn(0f, (sheetHeightPx - carriageHeightPx).coerceAtLeast(0f))
                         val xTravelPx = (sheetWidthPx - carriageWidthPx).coerceAtLeast(0f)
 
-                        // Subtle horizontal carriage rail + ink pass line
+                        // Soft nozzle ink-spray glow along the active print pass
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopStart)
                                 .fillMaxWidth()
-                                .height(2.dp)
+                                .height(14.dp)
                                 .graphicsLayer {
-                                    translationY = yPx + (carriageHeightPx / 2f)
+                                    translationY = (yPx + carriageHeightPx * 0.35f).coerceAtLeast(0f)
                                 }
-                                .background(headColor.copy(alpha = 0.45f))
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color.Transparent,
+                                            headColor.copy(alpha = 0.24f),
+                                            Color.Transparent
+                                        )
+                                    )
+                                )
                         )
 
-                        // Printhead carriage block moving left <-> right across the paper
+                        // Metallic carriage guide rod
                         Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .fillMaxWidth()
+                                .height(3.dp)
+                                .graphicsLayer {
+                                    translationY = yPx + (carriageHeightPx / 2f) - 1.5f
+                                }
+                                .background(Color(0xFF8C929C).copy(alpha = 0.72f))
+                        )
+
+                        // Multi-part printhead carriage block moving left <-> right across the paper
+                        Surface(
+                            shape = RoundedCornerShape(3.dp),
+                            color = Color(0xFF1F2124),
+                            border = BorderStroke(1.dp, Color(0xFF4B5058)),
+                            shadowElevation = 3.dp,
                             modifier = Modifier
                                 .align(Alignment.TopStart)
                                 .width(carriageWidthDp)
@@ -3909,9 +3985,30 @@ class MainActivity : ComponentActivity() {
                                     translationX = xTravelPx * carriageXFraction
                                     translationY = yPx
                                 }
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(headColor)
-                        )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 4.dp, vertical = 3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val inkColors = if (options.colorMode == ColorMode.MONOCHROME) {
+                                    listOf(Color(0xFF9AA0A6), Color(0xFF6B7075), Color(0xFF3C4043), headColor)
+                                } else {
+                                    listOf(Color(0xFF00B4D8), Color(0xFFE63946), Color(0xFFF4A261), Color(0xFF1D1F22))
+                                }
+                                inkColors.forEach { ink ->
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .clip(RoundedCornerShape(1.dp))
+                                            .background(ink)
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     Surface(
@@ -3930,6 +4027,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                 }
+            }
             }
         }
     }
