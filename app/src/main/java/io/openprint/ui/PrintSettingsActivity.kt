@@ -46,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,10 +57,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.openprint.BuildConfig
 import io.openprint.engine.discovery.PrinterStore
 import io.openprint.engine.model.ColorMode
 import io.openprint.engine.model.DuplexMode
 import io.openprint.engine.model.PaperSize
+import io.openprint.engine.update.OtaUpdateManager
+import kotlinx.coroutines.launch
 import io.openprint.ui.theme.OpenPrintTheme
 import io.openprint.ui.theme.StudioBadgeTone
 import io.openprint.ui.theme.StudioCard
@@ -98,12 +102,18 @@ class PrintSettingsActivity : ComponentActivity() {
         val haptic = LocalHapticFeedback.current
         val palette = StudioPalette.current
         val reducedMotion = isReducedMotion()
+        val scope = rememberCoroutineScope()
 
         var snmpEnabled by remember { mutableStateOf(PrinterStore.isSnmpDiscoveryEnabled(this@PrintSettingsActivity)) }
         var escprFallback by remember { mutableStateOf(PrinterStore.isEscprFallbackEnabled(this@PrintSettingsActivity)) }
         var lastPrinterName by remember { mutableStateOf(PrinterStore.getLastSelectedPrinterName(this@PrintSettingsActivity)) }
         var lastPrinterHost by remember { mutableStateOf(PrinterStore.getLastSelectedPrinterHost(this@PrintSettingsActivity)) }
         var defaultOptions by remember { mutableStateOf(PrinterStore.loadDefaultPrintOptions(this@PrintSettingsActivity)) }
+        var autoCheckUpdates by remember { mutableStateOf(OtaUpdateManager.isAutoCheckEnabled(this@PrintSettingsActivity)) }
+        var checkingUpdates by remember { mutableStateOf(false) }
+        var updateStatusText by remember { mutableStateOf<String?>(null) }
+        var updateIsError by remember { mutableStateOf(false) }
+        var availableUpdate by remember { mutableStateOf<OtaUpdateManager.OtaRelease?>(null) }
         var showResetDialog by remember { mutableStateOf(false) }
         var resetNotification by remember { mutableStateOf<String?>(null) }
 
@@ -393,7 +403,84 @@ class PrintSettingsActivity : ComponentActivity() {
                 )
             }
 
-            // Group 4: Reset & Storage
+            // Group 4: App Updates (OTA)
+            SettingsGroupCard(
+                sectionLabel = "App Updates",
+                subtitle = "Signed over-the-air updates from GitHub Releases (v${BuildConfig.VERSION_NAME})."
+            ) {
+                SettingToggleRow(
+                    title = "Auto-check for updates",
+                    subtitle = "Checks daily in the background on startup.",
+                    technicalNote = "SHA-256 & signing certificate verified",
+                    badgeIcon = {
+                        StudioIcons.Checkmark(tint = palette.accentPress, size = 18.dp)
+                    },
+                    checked = autoCheckUpdates,
+                    onCheckedChange = { checked ->
+                        StudioHaptics.tick(haptic)
+                        autoCheckUpdates = checked
+                        OtaUpdateManager.setAutoCheckEnabled(this@PrintSettingsActivity, checked)
+                    }
+                )
+
+                HorizontalDivider(color = palette.hairline)
+
+                OutlinedButton(
+                    enabled = !checkingUpdates,
+                    onClick = {
+                        StudioHaptics.tick(haptic)
+                        checkingUpdates = true
+                        updateStatusText = null
+                        updateIsError = false
+                        scope.launch {
+                            val result = OtaUpdateManager.checkForUpdate()
+                            OtaUpdateManager.markCheckedNow(this@PrintSettingsActivity)
+                            checkingUpdates = false
+                            result.onSuccess { check ->
+                                when (check) {
+                                    is OtaUpdateManager.OtaCheckResult.UpdateAvailable -> {
+                                        OtaUpdateManager.setSkippedTag(this@PrintSettingsActivity, null)
+                                        availableUpdate = check.release
+                                        updateStatusText = "Update available: ${check.release.tagName}"
+                                    }
+                                    is OtaUpdateManager.OtaCheckResult.UpToDate -> {
+                                        updateStatusText = "You are on the latest version (${check.latestTag})."
+                                    }
+                                }
+                            }.onFailure { err ->
+                                updateIsError = true
+                                updateStatusText = err.message ?: "Could not check for updates."
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(StudioPalette.ControlRadius),
+                    border = BorderStroke(1.dp, palette.accentPress.copy(alpha = 0.45f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = palette.accentPressInk
+                    ),
+                    contentPadding = PaddingValues(horizontal = StudioSpacing.lg, vertical = StudioSpacing.md),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minWidth = StudioSpacing.MinTouchTarget, minHeight = 48.dp)
+                        .pressDamp(enabled = !checkingUpdates)
+                ) {
+                    Text(
+                        text = if (checkingUpdates) "Checking GitHub Releases…" else "Check for Updates",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                if (updateStatusText != null) {
+                    Text(
+                        text = updateStatusText!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (updateIsError) palette.alertVenetian else palette.readyPine
+                    )
+                }
+            }
+
+            // Group 5: Reset & Storage
             SettingsGroupCard(
                 sectionLabel = "Reset & Storage",
                 subtitle = "Manage cached preferences and restore factory defaults.",
@@ -452,6 +539,14 @@ class PrintSettingsActivity : ComponentActivity() {
             }
 
             Spacer(Modifier.height(StudioSpacing.lg))
+        }
+
+        if (availableUpdate != null) {
+            OtaUpdateDialog(
+                release = availableUpdate!!,
+                showSkipAction = false,
+                onDismiss = { availableUpdate = null }
+            )
         }
 
         if (showResetDialog) {

@@ -167,6 +167,7 @@ import io.openprint.engine.scan.DocumentScanProcessor
 import io.openprint.engine.scan.EsclCapabilities
 import io.openprint.engine.scan.EsclScannerClient
 import io.openprint.engine.scan.EsclScannerEndpoint
+import io.openprint.engine.update.OtaUpdateManager
 import io.openprint.engine.model.ColorMode
 import io.openprint.engine.model.DiscoveredPrinter
 import io.openprint.engine.model.DuplexMode
@@ -442,6 +443,21 @@ class MainActivity : ComponentActivity() {
         var maintenanceRunning by remember { mutableStateOf<MaintenanceAction?>(null) }
         var maintenanceResult by remember { mutableStateOf<MaintenanceResult?>(null) }
         var confirmMaintenanceAction by remember { mutableStateOf<MaintenanceAction?>(null) }
+        var availableOtaUpdate by remember { mutableStateOf<OtaUpdateManager.OtaRelease?>(null) }
+
+        LaunchedEffect(Unit) {
+            OtaUpdateManager.pruneCachedApks(this@MainActivity)
+            if (OtaUpdateManager.shouldRunAutoCheck(this@MainActivity)) {
+                OtaUpdateManager.checkForUpdate().onSuccess { check ->
+                    OtaUpdateManager.markCheckedNow(this@MainActivity)
+                    if (check is OtaUpdateManager.OtaCheckResult.UpdateAvailable &&
+                        check.release.tagName != OtaUpdateManager.getSkippedTag(this@MainActivity)
+                    ) {
+                        availableOtaUpdate = check.release
+                    }
+                }
+            }
+        }
 
         val isPrinting = jobState is JobState.Preparing ||
             jobState is JobState.Sending ||
@@ -1173,6 +1189,18 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onDismiss = { showQueueDialog = false }
+                )
+            }
+
+            availableOtaUpdate?.let { release ->
+                OtaUpdateDialog(
+                    release = release,
+                    showSkipAction = true,
+                    onDismiss = { availableOtaUpdate = null },
+                    onSkipVersion = {
+                        OtaUpdateManager.setSkippedTag(this@MainActivity, release.tagName)
+                        availableOtaUpdate = null
+                    }
                 )
             }
         }
