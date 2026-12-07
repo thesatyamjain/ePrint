@@ -187,7 +187,10 @@ object OtaUpdateManager {
 
             if (!verifyApkSignatureMatchesInstalled(context, tempFile)) {
                 tempFile.delete()
-                error("Update APK signing certificate does not match the installed app.")
+                error(
+                    "Signing key mismatch: this release was signed with a different keystore than the installed app. " +
+                        "Reinstall once from GitHub Releases (or match RELEASE_KEYSTORE_BASE64)."
+                )
             }
 
             if (!tempFile.renameTo(finalFile)) {
@@ -288,6 +291,16 @@ object OtaUpdateManager {
         return beforeChecksum
             .lineSequence()
             .filterNot { it.trimStart().startsWith("## OpenPrint ") }
+            .map { raw ->
+                val trimmed = raw.trim()
+                when {
+                    trimmed.startsWith("### ") -> trimmed.removePrefix("### ").trim()
+                    trimmed.startsWith("## ") -> trimmed.removePrefix("## ").trim()
+                    trimmed.startsWith("* ") -> "• ${trimmed.removePrefix("* ").trim()}"
+                    trimmed.startsWith("- ") -> "• ${trimmed.removePrefix("- ").trim()}"
+                    else -> trimmed
+                }.replace("**", "")
+            }
             .joinToString("\n")
             .trim()
             .take(800)
