@@ -1831,32 +1831,55 @@ class MainActivity : ComponentActivity() {
                                 else -> {
                                     Column(
                                         horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
+                                        verticalArrangement = Arrangement.spacedBy(StudioSpacing.md)
                                     ) {
                                         Surface(
                                             shape = RoundedCornerShape(StudioPalette.CardRadius),
-                                            color = scanAccentSoft,
-                                            border = BorderStroke(1.dp, scanAccent.copy(alpha = 0.45f)),
-                                            modifier = Modifier.size(64.dp)
+                                            color = c.sheetSurface,
+                                            border = BorderStroke(1.dp, scanAccent.copy(alpha = 0.35f)),
+                                            shadowElevation = if (c.isDark) 0.dp else 5.dp,
+                                            modifier = Modifier
+                                                .width(210.dp)
+                                                .padding(horizontal = StudioSpacing.sm)
                                         ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                StudioIcons.Scanner(tint = scanAccent, size = 28.dp)
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = StudioSpacing.lg, vertical = StudioSpacing.lg),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
+                                            ) {
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = scanAccentSoft,
+                                                    border = BorderStroke(1.dp, scanAccent.copy(alpha = 0.4f)),
+                                                    modifier = Modifier.size(52.dp)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        StudioIcons.Scanner(tint = scanAccent, size = 24.dp)
+                                                    }
+                                                }
+                                                Text(
+                                                    text = if (selectedScanner != null) "Flatbed Ready" else "Waiting for Scanner",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = c.inkPrimary
+                                                )
+                                                Text(
+                                                    text = if (selectedScanner != null) {
+                                                        "Place page on ${selectedScanner.name}"
+                                                    } else {
+                                                        "Searching eSCL scanners or import a photo"
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = c.inkMuted,
+                                                    textAlign = TextAlign.Center
+                                                )
                                             }
                                         }
-                                        Text(
-                                            text = if (selectedScanner != null) {
-                                                "Place document on ${selectedScanner.name}"
-                                            } else {
-                                                "Searching for network scanners or import a photo"
-                                            },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = c.inkMuted,
-                                            textAlign = TextAlign.Center
-                                        )
                                         Surface(
                                             shape = CircleShape,
                                             color = c.sheetSurface,
                                             border = BorderStroke(1.dp, c.hairline),
+                                            shadowElevation = if (c.isDark) 0.dp else 2.dp,
                                             modifier = Modifier
                                                 .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
                                                 .clip(CircleShape)
@@ -1871,10 +1894,11 @@ class MainActivity : ComponentActivity() {
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
-                                                StudioIcons.PhotoFrame(tint = c.inkMuted, size = 15.dp)
+                                                StudioIcons.PhotoFrame(tint = scanAccent, size = 15.dp)
                                                 Text(
                                                     text = "Import Photo",
                                                     style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Medium,
                                                     color = c.inkPrimary
                                                 )
                                             }
@@ -1936,56 +1960,123 @@ class MainActivity : ComponentActivity() {
                             else -> {
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
+                                    verticalArrangement = Arrangement.spacedBy(StudioSpacing.md)
                                 ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(StudioPalette.CardRadius),
-                                        color = c.sheetSurface,
-                                        border = BorderStroke(1.dp, c.hairline),
-                                        shadowElevation = if (c.isDark) 0.dp else 4.dp,
-                                        modifier = Modifier
-                                            .width(156.dp)
-                                            .height(176.dp)
-                                            .clip(RoundedCornerShape(StudioPalette.CardRadius))
-                                            .bouncyClickable(targetScale = 0.97f, role = Role.Button, onClick = onPickAnyFile)
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.fillMaxSize().padding(StudioSpacing.md),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.Center
+                                    // Layered tactile paper stack hero card
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Surface(
+                                            shape = RoundedCornerShape(StudioPalette.CardRadius),
+                                            color = c.matteWell,
+                                            border = BorderStroke(1.dp, c.hairline.copy(alpha = 0.7f)),
+                                            modifier = Modifier
+                                                .width(172.dp)
+                                                .height(176.dp)
+                                                .graphicsLayer {
+                                                    if (!isReduced) rotationZ = -2.8f
+                                                }
+                                        ) {}
+                                        Surface(
+                                            shape = RoundedCornerShape(StudioPalette.CardRadius),
+                                            color = c.sheetSurface,
+                                            border = BorderStroke(1.dp, c.hairline),
+                                            shadowElevation = if (c.isDark) 0.dp else 6.dp,
+                                            modifier = Modifier
+                                                .width(172.dp)
+                                                .height(176.dp)
+                                                .clip(RoundedCornerShape(StudioPalette.CardRadius))
+                                                .bouncyClickable(targetScale = 0.97f, role = Role.Button, onClick = onPickAnyFile)
                                         ) {
-                                            StudioIcons.Document(tint = c.accentPress, size = 28.dp)
-                                            Spacer(Modifier.height(StudioSpacing.sm))
-                                            Text(
-                                                text = "Tap to select\nPDF or Photo",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = c.inkMuted,
-                                                textAlign = TextAlign.Center
-                                            )
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .padding(StudioSpacing.md),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.Center
+                                            ) {
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = c.accentPressSoft,
+                                                    border = BorderStroke(1.dp, c.accentPress.copy(alpha = 0.3f)),
+                                                    modifier = Modifier.size(50.dp)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        StudioIcons.Document(tint = c.accentPress, size = 24.dp)
+                                                    }
+                                                }
+                                                Spacer(Modifier.height(StudioSpacing.md))
+                                                Text(
+                                                    text = "Open Document",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = c.inkPrimary
+                                                )
+                                                Spacer(Modifier.height(2.dp))
+                                                Text(
+                                                    text = "PDF, Office, or Image",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = c.inkMuted,
+                                                    textAlign = TextAlign.Center
+                                                )
+                                            }
                                         }
                                     }
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = c.sheetSurface,
-                                        border = BorderStroke(1.dp, c.hairline),
-                                        modifier = Modifier
-                                            .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
-                                            .clip(CircleShape)
-                                            .bouncyClickable(targetScale = 0.95f, role = Role.Button, onClick = onOpenWebDialog)
+
+                                    // Balanced quick-source pills
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Row(
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = c.sheetSurface,
+                                            border = BorderStroke(1.dp, c.hairline),
+                                            shadowElevation = if (c.isDark) 0.dp else 2.dp,
                                             modifier = Modifier
                                                 .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
-                                                .padding(horizontal = StudioSpacing.lg, vertical = StudioSpacing.sm),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                .clip(CircleShape)
+                                                .bouncyClickable(targetScale = 0.95f, role = Role.Button, onClick = onPickPhoto)
                                         ) {
-                                            StudioIcons.Globe(tint = c.inkMuted, size = 15.dp)
-                                            Text(
-                                                text = "Web URL",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = c.inkPrimary
-                                            )
+                                            Row(
+                                                modifier = Modifier
+                                                    .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                                    .padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.sm),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                StudioIcons.PhotoFrame(tint = c.accentPress, size = 15.dp)
+                                                Text(
+                                                    text = "Photos",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = c.inkPrimary
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = c.sheetSurface,
+                                            border = BorderStroke(1.dp, c.hairline),
+                                            shadowElevation = if (c.isDark) 0.dp else 2.dp,
+                                            modifier = Modifier
+                                                .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                                .clip(CircleShape)
+                                                .bouncyClickable(targetScale = 0.95f, role = Role.Button, onClick = onOpenWebDialog)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                                    .padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.sm),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                StudioIcons.Globe(tint = c.inkMuted, size = 15.dp)
+                                                Text(
+                                                    text = "Web URL",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = c.inkPrimary
+                                                )
+                                            }
                                         }
                                     }
                                 }
