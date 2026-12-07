@@ -2897,41 +2897,6 @@ class MainActivity : ComponentActivity() {
                                 }
 
                                 SheetCircleAction(
-                                    label = "Print",
-                                    active = scanPages.isNotEmpty(),
-                                    activeColorSoft = scanAccentSoft,
-                                    activeColorInk = scanAccentInk,
-                                    activeBorderColor = scanAccent.copy(alpha = 0.45f),
-                                    onClick = {
-                                        if (scanPages.isNotEmpty()) {
-                                            val bitmaps = scanPages.map { it.processedBitmap }
-                                            scope.launch {
-                                                val result = withContext(Dispatchers.IO) {
-                                                    runCatching {
-                                                        val stageDir = File(context.cacheDir, "openprint_staged").apply { mkdirs() }
-                                                        val pdfFile = File(stageDir, "Scan_${System.currentTimeMillis()}.pdf")
-                                                        DocumentScanProcessor.saveBitmapsAsPdf(
-                                                            context = context,
-                                                            bitmaps = bitmaps,
-                                                            outFile = pdfFile
-                                                        )
-                                                        pdfFile
-                                                    }
-                                                }
-                                                result.onSuccess { pdfFile ->
-                                                    if (isSheetCollapsed) onExpandSheet()
-                                                    isScannerMode = false
-                                                    onOpenScannedUri(Uri.fromFile(pdfFile))
-                                                }.onFailure { err ->
-                                                    scanStatusMessage = err.message ?: "Could not open scan in Print mode"
-                                                    scanStatusIsError = true
-                                                }
-                                            }
-                                        }
-                                    }
-                                ) { tint -> StudioIcons.Printer(tint = tint, size = 20.dp) }
-
-                                SheetCircleAction(
                                     label = "Clear",
                                     active = scanPages.isNotEmpty(),
                                     activeColorSoft = scanAccentSoft,
