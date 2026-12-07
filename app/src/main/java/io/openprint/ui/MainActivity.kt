@@ -134,6 +134,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -1908,7 +1909,17 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             docInfo != null -> {
-                                Box(modifier = Modifier.fillMaxSize()) {
+                                if (isPrinting) {
+                                    StageRealtimePrinterPreview(
+                                        docInfo = docInfo,
+                                        selectedPageIndices = selectedPageIndices,
+                                        outputPageCount = outputPageCount,
+                                        options = options,
+                                        secondaryIdBackBitmap = secondaryIdBackBitmap,
+                                        jobState = jobState,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
                                     DocumentAllPagesVerticalPreview(
                                         docInfo = docInfo,
                                         selectedPageIndices = selectedPageIndices,
@@ -1920,12 +1931,6 @@ class MainActivity : ComponentActivity() {
                                         onZoomChanged = { isStageZoomed = it },
                                         modifier = stagePreviewModifier
                                     )
-                                    if (isPrinting) {
-                                        StagePrintPassOverlay(
-                                            jobState = jobState,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    }
                                 }
                             }
                             else -> {
@@ -3719,60 +3724,227 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Subtle print-head sweep over the stage while printing; progress details live in JobProgressConsole. */
+    /** Real-time printer carriage & progressive ink-reveal on the selected paper size while printing. */
     @Composable
-    private fun StagePrintPassOverlay(
+    private fun StageRealtimePrinterPreview(
+        docInfo: PageRenderer.DocumentInfo,
+        selectedPageIndices: List<Int>,
+        outputPageCount: Int,
+        options: PrintJobOptions,
+        secondaryIdBackBitmap: Bitmap?,
         jobState: JobState,
         modifier: Modifier = Modifier
     ) {
         val c = StudioPalette.current
         val isReduced = isReducedMotion()
-        val beamColor = if (jobState is JobState.PrinterProcessing) c.readyPine else c.accentPress
-        var stageHeightPx by remember { mutableIntStateOf(0) }
-        val beamHeightDp = 40.dp
-        val beamHeightPx = with(LocalDensity.current) { beamHeightDp.toPx() }
-        val travelPx = (stageHeightPx - beamHeightPx).coerceAtLeast(0f)
+        val density = LocalDensity.current
+        val paperAspect = previewAspectRatio(options.paperSize, options.orientation)
+        val neutralOptions = remember(options) {
+            options.copy(brightness = 0, contrast = 0, saturation = 0)
+        }
+        val toneFilter = remember(options.colorMode, options.brightness, options.contrast, options.saturation) {
+            buildPreviewColorFilter(options)
+        }
 
-        val sweepFraction = if (isReduced) {
-            0.5f
+        val maxPageIdx = (outputPageCount - 1).coerceAtLeast(0)
+        val activePageIndex = when (jobState) {
+            is JobState.Sending -> (jobState.page - 1).coerceIn(0, maxPageIdx)
+            is JobState.PrinterProcessing -> (jobState.pagesCompleted ?: 0).coerceIn(0, maxPageIdx)
+            else -> 0
+        }
+
+        val pageBitmap by produceState<Bitmap?>(
+            initialValue = null,
+            docInfo,
+            selectedPageIndices,
+            activePageIndex,
+            neutralOptions,
+            secondaryIdBackBitmap
+        ) {
+            if (selectedPageIndices.isNotEmpty()) {
+                value = withContext(Dispatchers.IO) {
+                    runCatching {
+                        PageRenderer.renderComposedPageBitmap(
+                            info = docInfo,
+                            selectedPageIndices = selectedPageIndices,
+                            outputPageIndex = activePageIndex,
+                            options = neutralOptions,
+                            maxEdgePx = 1200,
+                            secondaryIdBackBitmap = secondaryIdBackBitmap
+                        )
+                    }.getOrNull()
+                }
+            }
+        }
+
+        val idlePassFraction = if (isReduced) {
+            0.35f
         } else {
-            val transition = rememberInfiniteTransition(label = "print_pass_sweep")
-            transition.animateFloat(
-                initialValue = 0.04f,
-                targetValue = 0.96f,
+            val idleTransition = rememberInfiniteTransition(label = "printer_processing_pass")
+            idleTransition.animateFloat(
+                initialValue = 0.08f,
+                targetValue = 0.92f,
                 animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 1500, easing = LinearEasing),
+                    animation = tween(durationMillis = 2200, easing = LinearEasing),
                     repeatMode = RepeatMode.Restart
                 ),
-                label = "print_beam_y"
+                label = "printer_processing_y"
             ).value
         }
+
+        val targetPassY = when (jobState) {
+            is JobState.Preparing -> 0.03f
+            is JobState.Sending -> jobState.progress.coerceIn(0.02f, 1f)
+            is JobState.PrinterProcessing -> {
+                val p = jobState.progress
+                val completed = jobState.pagesCompleted
+                val total = jobState.totalPages
+                when {
+                    p != null -> p.coerceIn(0.02f, 1f)
+                    completed != null && total != null && total > 0 ->
+                        (completed.toFloat() / total.toFloat()).coerceIn(0.05f, 1f)
+                    else -> idlePassFraction
+                }
+            }
+            else -> 1f
+        }
+
+        val animatedPassY by animateFloatAsState(
+            targetValue = targetPassY,
+            animationSpec = if (isReduced) snap() else tween(durationMillis = 180, easing = LinearEasing),
+            label = "print_head_y"
+        )
+
+        val carriageXFraction = if (isReduced || jobState is JobState.Preparing) {
+            0.5f
+        } else {
+            val carriageTransition = rememberInfiniteTransition(label = "print_carriage_sweep")
+            carriageTransition.animateFloat(
+                initialValue = 0.0f,
+                targetValue = 1.0f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 620, easing = LinearEasing),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "print_carriage_x"
+            ).value
+        }
+
+        val headColor = if (jobState is JobState.PrinterProcessing) c.readyPine else c.accentPress
+        var sheetWidthPx by remember { mutableIntStateOf(0) }
+        var sheetHeightPx by remember { mutableIntStateOf(0) }
+        val carriageWidthDp = 30.dp
+        val carriageHeightDp = 10.dp
+        val carriageWidthPx = with(density) { carriageWidthDp.toPx() }
+        val carriageHeightPx = with(density) { carriageHeightDp.toPx() }
 
         Box(
             modifier = modifier
                 .fillMaxSize()
-                .onSizeChanged { stageHeightPx = it.height }
+                .padding(horizontal = StudioSpacing.lg, vertical = StudioSpacing.md),
+            contentAlignment = Alignment.Center
         ) {
-            if (stageHeightPx > 0) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(beamHeightDp)
-                        .graphicsLayer {
-                            translationY = travelPx * sweepFraction
-                        }
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    beamColor.copy(alpha = 0.16f),
-                                    beamColor.copy(alpha = 0.65f),
-                                    beamColor.copy(alpha = 0.16f),
-                                    Color.Transparent
-                                )
-                            )
+            Surface(
+                shape = RoundedCornerShape(3.dp),
+                color = Color.White,
+                shadowElevation = 6.dp,
+                border = BorderStroke(1.dp, c.hairline),
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .aspectRatio(paperAspect, matchHeightConstraintsFirst = true)
+                    .onSizeChanged {
+                        sheetWidthPx = it.width
+                        sheetHeightPx = it.height
+                    }
+            ) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    val bmp = pageBitmap
+                    if (bmp != null) {
+                        // Unprinted blueprint preview ahead of the printhead
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            colorFilter = toneFilter,
+                            alpha = 0.14f,
+                            modifier = Modifier.fillMaxSize()
                         )
-                )
+                        // Inked portion already printed above the printhead pass line
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = "Printing page ${activePageIndex + 1} of $outputPageCount",
+                            contentScale = ContentScale.Fit,
+                            colorFilter = toneFilter,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .drawWithContent {
+                                    clipRect(
+                                        left = 0f,
+                                        top = 0f,
+                                        right = size.width,
+                                        bottom = size.height * animatedPassY.coerceIn(0f, 1f)
+                                    ) {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                }
+                        )
+                    } else {
+                        CircularProgressIndicator(
+                            color = headColor,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
+                    // Active printhead carriage rail + moving ink head
+                    if (sheetHeightPx > 0 && sheetWidthPx > 0) {
+                        val yPx = (sheetHeightPx * animatedPassY.coerceIn(0f, 1f))
+                            .coerceIn(0f, (sheetHeightPx - carriageHeightPx).coerceAtLeast(0f))
+                        val xTravelPx = (sheetWidthPx - carriageWidthPx).coerceAtLeast(0f)
+
+                        // Subtle horizontal carriage rail + ink pass line
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .fillMaxWidth()
+                                .height(2.dp)
+                                .graphicsLayer {
+                                    translationY = yPx + (carriageHeightPx / 2f)
+                                }
+                                .background(headColor.copy(alpha = 0.45f))
+                        )
+
+                        // Printhead carriage block moving left <-> right across the paper
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .width(carriageWidthDp)
+                                .height(carriageHeightDp)
+                                .graphicsLayer {
+                                    translationX = xTravelPx * carriageXFraction
+                                    translationY = yPx
+                                }
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(headColor)
+                        )
+                    }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = c.sheetSurface.copy(alpha = 0.92f),
+                        border = BorderStroke(1.dp, c.hairline),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp)
+                    ) {
+                        Text(
+                            text = "${options.paperSize.label} · ${activePageIndex + 1}/$outputPageCount",
+                            style = MaterialTheme.typography.labelSmall.tabular(),
+                            color = c.inkPrimary,
+                            modifier = Modifier.padding(horizontal = StudioSpacing.sm, vertical = StudioSpacing.xs)
+                        )
+                    }
+                }
             }
         }
     }
