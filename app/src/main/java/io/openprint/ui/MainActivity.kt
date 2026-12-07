@@ -2195,6 +2195,26 @@ class MainActivity : ComponentActivity() {
                                             .bouncyClickable(targetScale = 0.92f, role = Role.Tab) {
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 isScannerMode = false
+                                                if (scanPages.isNotEmpty() && docInfo == null && !docLoading) {
+                                                    val bitmaps = scanPages.map { it.processedBitmap }
+                                                    scope.launch {
+                                                        val pdfFile = withContext(Dispatchers.IO) {
+                                                            runCatching {
+                                                                val stageDir = File(context.cacheDir, "openprint_staged").apply { mkdirs() }
+                                                                val outFile = File(stageDir, "Scan_${System.currentTimeMillis()}.pdf")
+                                                                DocumentScanProcessor.saveBitmapsAsPdf(
+                                                                    context = context,
+                                                                    bitmaps = bitmaps,
+                                                                    outFile = outFile
+                                                                )
+                                                                outFile
+                                                            }.getOrNull()
+                                                        }
+                                                        if (pdfFile != null) {
+                                                            onOpenScannedUri(Uri.fromFile(pdfFile))
+                                                        }
+                                                    }
+                                                }
                                             }
                                     ) {
                                         Column(
