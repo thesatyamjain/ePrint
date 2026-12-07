@@ -383,11 +383,7 @@ object OtaUpdateManager {
             ) ?: return false
             if (pkgInfo.packageName != context.packageName) return false
             val signingInfo = pkgInfo.signingInfo ?: return false
-            val certs = if (signingInfo.hasMultipleSigners()) {
-                signingInfo.apkContentsSigners
-            } else {
-                signingInfo.signingCertificateHistory
-            }
+            val certs = signingInfo.apkContentsSigners ?: signingInfo.signingCertificateHistory
             certs?.map { sha256Hex(it.toByteArray()) }?.toSet().orEmpty()
         } else {
             val pkgInfo = pm.getPackageArchiveInfo(
@@ -406,11 +402,7 @@ object OtaUpdateManager {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val pkgInfo = pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
             val signingInfo = pkgInfo.signingInfo ?: return emptySet()
-            val certs = if (signingInfo.hasMultipleSigners()) {
-                signingInfo.apkContentsSigners
-            } else {
-                signingInfo.signingCertificateHistory
-            }
+            val certs = signingInfo.apkContentsSigners ?: signingInfo.signingCertificateHistory
             certs?.map { sha256Hex(it.toByteArray()) }?.toSet().orEmpty()
         } else {
             val pkgInfo = pm.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
