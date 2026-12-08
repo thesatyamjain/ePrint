@@ -70,12 +70,26 @@ class OpenPrintService : PrintService() {
             printJob.fail("Missing target printer ID")
             return
         }
-        val target = knownPrinters[printerId]
-            ?: PrinterStore.loadManualPrinters(this).firstOrNull { it.id == printerId.localId }
-            ?: run {
-                printJob.fail("Printer is no longer available on the LAN")
-                return
+        val knownTarget = knownPrinters[printerId]
+        if (knownTarget != null) {
+            startPrintJob(printJob, knownTarget)
+            return
+        }
+        serviceScope.launch {
+            val savedTarget = withContext(Dispatchers.IO) {
+                PrinterStore.loadManualPrinters(this@OpenPrintService)
+                    .firstOrNull { it.id == printerId.localId }
             }
+            if (serviceDestroyed || printJob.isCancelled) return@launch
+            if (savedTarget == null) {
+                printJob.fail("Printer is no longer available on the LAN")
+                return@launch
+            }
+            startPrintJob(printJob, savedTarget)
+        }
+    }
+
+    private fun startPrintJob(printJob: PrintJob, target: DiscoveredPrinter) {
         val spoolPfd = printJob.document.data ?: run {
             printJob.fail("System print document data was empty")
             return
@@ -590,18 +604,20 @@ class OpenPrintService : PrintService() {
                         discoverySource = "mDNS"
                     )
                 }
-                localId.startsWith("ipp:") -> {
-                    val body = localId.removePrefix("ipp:")
+                localId.startsWith("ipp:") || localId.startsWith("ipps:") -> {
+                    val isIppsPrefix = localId.startsWith("ipps:")
+                    val body = if (isIppsPrefix) localId.removePrefix("ipps:") else localId.removePrefix("ipp:")
                     val sep = body.lastIndexOf(':')
                     if (sep <= 0 || sep >= body.lastIndex) return null
                     val host = body.substring(0, sep)
                     val port = body.substring(sep + 1).toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+                    val transport = if (isIppsPrefix || port == 443) PrinterTransport.IPPS else PrinterTransport.IPP
                     DiscoveredPrinter(
                         id = localId,
                         name = host,
                         host = host,
                         port = port,
-                        transport = PrinterTransport.IPP,
+                        transport = transport,
                         discoverySource = "mDNS"
                     )
                 }
@@ -609,13 +625,22 @@ class OpenPrintService : PrintService() {
                     val parts = localId.split(':', limit = 4)
                     if (parts.size < 4 || parts[3].isBlank()) return null
                     val devName = parts[3]
+                    val transport = when {
+                        parts[1].equals("ps", ignoreCase = true) ||
+                            parts[1].equals("postscript", ignoreCase = true) -> PrinterTransport.USB_POSTSCRIPT
+                        parts[1].equals("pcl", ignoreCase = true) -> PrinterTransport.USB_PCL
+                        parts[1].equals("escpr", ignoreCase = true) -> PrinterTransport.USB_ESCPR
+                        parts[1].toIntOrNull(16) == 0x04B8 -> PrinterTransport.USB_ESCPR
+                        parts[1].toIntOrNull(16) != null -> PrinterTransport.USB_PCL
+                        else -> PrinterTransport.USB_ESCPR
+                    }
                     DiscoveredPrinter(
                         id = localId,
                         name = "USB Printer ($devName)",
                         host = "usb-otg",
                         port = 0,
                         resourcePath = "",
-                        transport = PrinterTransport.USB_ESCPR,
+                        transport = transport,
                         discoverySource = "USB OTG",
                         usbDeviceName = devName
                     )

@@ -2,6 +2,7 @@ package io.openprint.engine.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -122,6 +123,7 @@ object OtaUpdateManager {
             require(isTrustedHttpsUrl(release.downloadUrl)) {
                 "Untrusted download URL."
             }
+            val expectedBytes = requireValidSha256(release.sha256)
             val dir = File(context.cacheDir, OTA_DIR_NAME).apply { mkdirs() }
             val safeName = release.apkName.replace(Regex("[^A-Za-z0-9._-]"), "_")
                 .ifBlank { "OpenPrint-${release.tagName}.apk" }
@@ -176,13 +178,9 @@ object OtaUpdateManager {
             }
 
             val actualShaBytes = digest.digest()
-            val expectedSha = release.sha256
-            if (expectedSha != null) {
-                val expectedBytes = hexToBytes(expectedSha)
-                if (expectedBytes == null || !MessageDigest.isEqual(actualShaBytes, expectedBytes)) {
-                    tempFile.delete()
-                    error("Integrity check failed (SHA-256 mismatch).")
-                }
+            if (!MessageDigest.isEqual(actualShaBytes, expectedBytes)) {
+                tempFile.delete()
+                error("Integrity check failed (SHA-256 mismatch).")
             }
 
             if (!verifyApkSignatureMatchesInstalled(context, tempFile)) {
@@ -342,6 +340,19 @@ object OtaUpdateManager {
             host.endsWith(".github.com")
     }
 
+    internal fun requireValidSha256(sha256: String?): ByteArray =
+        sha256?.let(::hexToBytes)
+            ?: error("Release metadata is missing a valid SHA-256 checksum.")
+
+    internal fun resolveTrustedRedirect(currentUrl: String, location: String?): String {
+        if (location.isNullOrBlank()) error("Redirect without Location header.")
+        val nextUrl = URL(URL(currentUrl), location).toString()
+        require(isTrustedHttpsUrl(nextUrl)) {
+            "Untrusted redirect URL."
+        }
+        return nextUrl
+    }
+
     private fun isValidSha256Hex(hex: String): Boolean =
         hex.length == 64 && hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
 
@@ -354,58 +365,65 @@ object OtaUpdateManager {
 
     private fun isValidExistingApk(context: Context, file: File, expectedSha256: String?): Boolean {
         if (!file.exists() || file.length() <= 0L) return false
-        if (expectedSha256 != null) {
-            val expected = hexToBytes(expectedSha256) ?: return false
-            val md = MessageDigest.getInstance("SHA-256")
-            file.inputStream().use { input ->
-                val buf = ByteArray(16 * 1024)
-                while (true) {
-                    val read = input.read(buf)
-                    if (read < 0) break
-                    md.update(buf, 0, read)
-                }
+        val expected = expectedSha256?.let(::hexToBytes) ?: return false
+        val md = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(16 * 1024)
+            while (true) {
+                val read = input.read(buf)
+                if (read < 0) break
+                md.update(buf, 0, read)
             }
-            if (!MessageDigest.isEqual(md.digest(), expected)) return false
         }
+        if (!MessageDigest.isEqual(md.digest(), expected)) return false
         return verifyApkSignatureMatchesInstalled(context, file)
     }
 
     @Suppress("DEPRECATION")
     private fun verifyApkSignatureMatchesInstalled(context: Context, apkFile: File): Boolean {
         val pm = context.packageManager
-        val installedSigners = getInstalledSigningDigests(pm, context.packageName)
+        val installedInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+        } else {
+            pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+        }
+        val installedVersionCode = packageVersionCode(installedInfo)
+        val installedSigners = extractSigningDigests(installedInfo)
         if (installedSigners.isEmpty()) return false
 
-        val archiveSigners = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val pkgInfo = pm.getPackageArchiveInfo(
+        val archiveInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pm.getPackageArchiveInfo(
                 apkFile.absolutePath,
                 PackageManager.GET_SIGNING_CERTIFICATES
             ) ?: return false
-            if (pkgInfo.packageName != context.packageName) return false
-            val signingInfo = pkgInfo.signingInfo ?: return false
-            val certs = signingInfo.apkContentsSigners ?: signingInfo.signingCertificateHistory
-            certs?.map { sha256Hex(it.toByteArray()) }?.toSet().orEmpty()
         } else {
-            val pkgInfo = pm.getPackageArchiveInfo(
+            pm.getPackageArchiveInfo(
                 apkFile.absolutePath,
                 PackageManager.GET_SIGNATURES
             ) ?: return false
-            if (pkgInfo.packageName != context.packageName) return false
-            pkgInfo.signatures?.map { sha256Hex(it.toByteArray()) }?.toSet().orEmpty()
         }
+        if (archiveInfo.packageName != context.packageName) return false
+        if (packageVersionCode(archiveInfo) < installedVersionCode) return false
+        val archiveSigners = extractSigningDigests(archiveInfo)
 
         return archiveSigners.isNotEmpty() && archiveSigners.any { it in installedSigners }
     }
 
     @Suppress("DEPRECATION")
-    private fun getInstalledSigningDigests(pm: PackageManager, packageName: String): Set<String> {
+    private fun packageVersionCode(pkgInfo: PackageInfo): Long =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pkgInfo.longVersionCode
+        } else {
+            pkgInfo.versionCode.toLong()
+        }
+
+    @Suppress("DEPRECATION")
+    private fun extractSigningDigests(pkgInfo: PackageInfo): Set<String> {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val pkgInfo = pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
             val signingInfo = pkgInfo.signingInfo ?: return emptySet()
             val certs = signingInfo.apkContentsSigners ?: signingInfo.signingCertificateHistory
             certs?.map { sha256Hex(it.toByteArray()) }?.toSet().orEmpty()
         } else {
-            val pkgInfo = pm.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
             pkgInfo.signatures?.map { sha256Hex(it.toByteArray()) }?.toSet().orEmpty()
         }
     }
@@ -444,8 +462,8 @@ object OtaUpdateManager {
     private fun openHttpsWithRedirects(initialUrl: String, accept: String): HttpURLConnection {
         var currentUrl = initialUrl
         repeat(MAX_REDIRECTS) {
-            require(URL(currentUrl).protocol.equals("https", ignoreCase = true)) {
-                "Only HTTPS connections are permitted for updates."
+            require(isTrustedHttpsUrl(currentUrl)) {
+                "Untrusted redirect or update URL."
             }
             val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                 connectTimeout = CONNECT_TIMEOUT_MS
@@ -458,8 +476,7 @@ object OtaUpdateManager {
             if (code in listOf(301, 302, 303, 307, 308)) {
                 val location = conn.getHeaderField("Location")
                 conn.disconnect()
-                if (location.isNullOrBlank()) error("Redirect without Location header.")
-                currentUrl = URL(URL(currentUrl), location).toString()
+                currentUrl = resolveTrustedRedirect(currentUrl, location)
             } else {
                 return conn
             }

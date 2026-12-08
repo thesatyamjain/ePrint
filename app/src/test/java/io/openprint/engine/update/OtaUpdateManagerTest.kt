@@ -1,9 +1,11 @@
 package io.openprint.engine.update
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -92,5 +94,58 @@ class OtaUpdateManagerTest {
 
         val prereleaseJson = json.replace("\"prerelease\": false", "\"prerelease\": true")
         assertNull(OtaUpdateManager.parseReleaseJson(prereleaseJson))
+    }
+
+    @Test
+    fun `requireValidSha256 fails closed when sha256 is null or malformed`() {
+        assertThrows(IllegalStateException::class.java) {
+            OtaUpdateManager.requireValidSha256(null)
+        }
+        assertThrows(IllegalStateException::class.java) {
+            OtaUpdateManager.requireValidSha256("")
+        }
+        assertThrows(IllegalStateException::class.java) {
+            OtaUpdateManager.requireValidSha256("not-a-valid-sha256")
+        }
+
+        val valid = OtaUpdateManager.requireValidSha256("00".repeat(32))
+        assertArrayEquals(ByteArray(32), valid)
+    }
+
+    @Test
+    fun `resolveTrustedRedirect enforces trusted https hosts on every hop`() {
+        val trustedRedirect = OtaUpdateManager.resolveTrustedRedirect(
+            "https://github.com/thesatyamjain/ePrint/releases/download/v0.2.0/OpenPrint-v0.2.0.apk",
+            "https://objects.githubusercontent.com/github-production-release-asset/123"
+        )
+        assertEquals(
+            "https://objects.githubusercontent.com/github-production-release-asset/123",
+            trustedRedirect
+        )
+
+        val relativeRedirect = OtaUpdateManager.resolveTrustedRedirect(
+            "https://github.com/thesatyamjain/ePrint/releases/latest",
+            "/thesatyamjain/ePrint/releases/tag/v0.2.0"
+        )
+        assertEquals("https://github.com/thesatyamjain/ePrint/releases/tag/v0.2.0", relativeRedirect)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            OtaUpdateManager.resolveTrustedRedirect(
+                "https://github.com/thesatyamjain/ePrint/releases/download/v0.2.0/OpenPrint-v0.2.0.apk",
+                "https://evil.example.com/malware.apk"
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OtaUpdateManager.resolveTrustedRedirect(
+                "https://github.com/thesatyamjain/ePrint/releases/download/v0.2.0/OpenPrint-v0.2.0.apk",
+                "http://objects.githubusercontent.com/downgrade.apk"
+            )
+        }
+        assertThrows(IllegalStateException::class.java) {
+            OtaUpdateManager.resolveTrustedRedirect(
+                "https://github.com/thesatyamjain/ePrint/releases/latest",
+                null
+            )
+        }
     }
 }
