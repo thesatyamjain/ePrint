@@ -160,8 +160,8 @@ object OfficeDocumentConverter {
             val maxY = A4_PORTRAIT_HEIGHT - PAGE_MARGIN
             var currentY = PAGE_MARGIN
 
-            // Helper to start next page
-            fun advancePage() {
+            // Helper to start next page; returns false when MAX_PAGES is reached
+            fun advancePage(): Boolean {
                 // Draw footer with page number
                 val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = Color.rgb(130, 140, 150)
@@ -172,12 +172,13 @@ object OfficeDocumentConverter {
 
                 pdfDoc.finishPage(page)
                 pageNumber++
-                if (pageNumber > MAX_PAGES) return
+                if (pageNumber > MAX_PAGES) return false
 
                 pageInfo = PdfDocument.PageInfo.Builder(A4_PORTRAIT_WIDTH, A4_PORTRAIT_HEIGHT, pageNumber).create()
                 page = pdfDoc.startPage(pageInfo)
                 canvas = page.canvas
                 currentY = PAGE_MARGIN
+                return true
             }
 
             for (elem in elements) {
@@ -190,7 +191,7 @@ object OfficeDocumentConverter {
                         if (fullText.isBlank()) {
                             // Blank line spacing
                             currentY += 12f
-                            if (currentY > maxY) advancePage()
+                            if (currentY > maxY && !advancePage()) break
                             continue
                         }
 
@@ -209,7 +210,7 @@ object OfficeDocumentConverter {
 
                         val neededHeight = layout.height + (if (isHeading) 12f else 6f)
                         if (currentY + neededHeight > maxY && currentY > PAGE_MARGIN) {
-                            advancePage()
+                            if (!advancePage()) break
                         }
 
                         canvas.save()
@@ -248,6 +249,7 @@ object OfficeDocumentConverter {
                         }
 
                         for ((rowIndex, row) in tbl.rows.withIndex()) {
+                            if (pageNumber > MAX_PAGES) break
                             val isHeader = rowIndex == 0
                             val paintToUse = if (isHeader) headerPaint else textPaint
 
@@ -262,7 +264,7 @@ object OfficeDocumentConverter {
                             val rowHeight = max(maxCellH + cellPadding * 2, 22f)
 
                             if (currentY + rowHeight > maxY && currentY > PAGE_MARGIN) {
-                                advancePage()
+                                if (!advancePage()) break
                             }
 
                             for (c in 0 until colCount) {
@@ -289,14 +291,16 @@ object OfficeDocumentConverter {
                 }
             }
 
-            // Draw last footer
-            val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.rgb(130, 140, 150)
-                textSize = 9f
-                textAlign = Paint.Align.RIGHT
+            // Draw last footer if page was not already finished at MAX_PAGES
+            if (pageNumber <= MAX_PAGES) {
+                val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.rgb(130, 140, 150)
+                    textSize = 9f
+                    textAlign = Paint.Align.RIGHT
+                }
+                canvas.drawText("Page $pageNumber", A4_PORTRAIT_WIDTH - PAGE_MARGIN, A4_PORTRAIT_HEIGHT - 20f, footerPaint)
+                pdfDoc.finishPage(page)
             }
-            canvas.drawText("Page $pageNumber", A4_PORTRAIT_WIDTH - PAGE_MARGIN, A4_PORTRAIT_HEIGHT - 20f, footerPaint)
-            pdfDoc.finishPage(page)
 
             FileOutputStream(outputFile).use { fos ->
                 pdfDoc.writeTo(fos)
@@ -479,7 +483,7 @@ object OfficeDocumentConverter {
                 style = Paint.Style.FILL
             }
 
-            fun advancePage() {
+            fun advancePage(): Boolean {
                 val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = Color.rgb(130, 140, 150)
                     textSize = 8.5f
@@ -489,12 +493,13 @@ object OfficeDocumentConverter {
 
                 pdfDoc.finishPage(page)
                 pageNumber++
-                if (pageNumber > MAX_PAGES) return
+                if (pageNumber > MAX_PAGES) return false
 
                 pageInfo = PdfDocument.PageInfo.Builder(A4_LANDSCAPE_WIDTH, A4_LANDSCAPE_HEIGHT, pageNumber).create()
                 page = pdfDoc.startPage(pageInfo)
                 canvas = page.canvas
                 currentY = PAGE_MARGIN
+                return true
             }
 
             for ((rowIndex, row) in gridRows.withIndex()) {
@@ -515,7 +520,7 @@ object OfficeDocumentConverter {
                 val rowHeight = max(maxCellH + cellPadding * 2, 18f)
 
                 if (currentY + rowHeight > maxY && currentY > PAGE_MARGIN) {
-                    advancePage()
+                    if (!advancePage()) break
                 }
 
                 for (c in 0 until colCount) {
@@ -538,13 +543,15 @@ object OfficeDocumentConverter {
                 currentY += rowHeight
             }
 
-            val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.rgb(130, 140, 150)
-                textSize = 8.5f
-                textAlign = Paint.Align.RIGHT
+            if (pageNumber <= MAX_PAGES) {
+                val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.rgb(130, 140, 150)
+                    textSize = 8.5f
+                    textAlign = Paint.Align.RIGHT
+                }
+                canvas.drawText("Page $pageNumber", A4_LANDSCAPE_WIDTH - PAGE_MARGIN, A4_LANDSCAPE_HEIGHT - 16f, footerPaint)
+                pdfDoc.finishPage(page)
             }
-            canvas.drawText("Page $pageNumber", A4_LANDSCAPE_WIDTH - PAGE_MARGIN, A4_LANDSCAPE_HEIGHT - 16f, footerPaint)
-            pdfDoc.finishPage(page)
 
             FileOutputStream(outputFile).use { fos ->
                 pdfDoc.writeTo(fos)

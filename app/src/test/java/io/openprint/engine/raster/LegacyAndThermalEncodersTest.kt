@@ -17,6 +17,18 @@ import java.nio.charset.StandardCharsets
 class LegacyAndThermalEncodersTest {
 
     @Test
+    fun escposEncoderRejectsHeightExceeding16Bit() {
+        val out = ByteArrayOutputStream()
+        val threw = try {
+            EscposEncoder.writeRasterImage(out, 8, 65536, IntArray(1))
+            false
+        } catch (_: IllegalArgumentException) {
+            true
+        }
+        assertTrue(threw)
+    }
+
+    @Test
     fun escposEncoderEmitsInitRasterAndCut() {
         val out = ByteArrayOutputStream()
         val pixels = IntArray(16 * 4) { idx -> if (idx % 2 == 0) 0xFF000000.toInt() else 0xFFFFFFFF.toInt() }

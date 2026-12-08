@@ -12,6 +12,7 @@ import io.openprint.engine.model.DiscoveredPrinter
 import io.openprint.engine.model.PrinterCapabilities
 import io.openprint.engine.model.PrinterTransport
 import io.openprint.engine.usb.UsbPrinterTransport
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
@@ -102,7 +103,13 @@ object PrinterDiscoveryCoordinator {
         // Launch SNMP broadcast probe if enabled
         if (snmpEnabled) {
             launch(Dispatchers.IO) {
-                val snmpList = runCatching { SnmpDiscovery.discover() }.getOrDefault(emptyList())
+                val snmpList = try {
+                    SnmpDiscovery.discover()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    emptyList()
+                }
                 for (printer in snmpList) {
                     emitMerged(printer)
                     enrichInBackground(printer, snmpEnabled, probedEndpoints) { enriched -> emitMerged(enriched) }
@@ -127,7 +134,7 @@ object PrinterDiscoveryCoordinator {
         probedEndpoints: MutableSet<String>,
         onUpdated: (DiscoveredPrinter) -> Unit
     ) {
-        if (printer.isUsb) return
+        if (printer.isUsb || printer.isBluetooth) return
         val endpointKey = "${printer.host}:${printer.port}:${printer.transport.name}:${printer.normalizedPath()}"
         if (!probedEndpoints.add(endpointKey)) return
 

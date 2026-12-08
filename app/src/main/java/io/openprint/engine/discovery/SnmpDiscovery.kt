@@ -241,7 +241,7 @@ object SnmpDiscovery {
         timeoutMs: Int = 1200
     ): List<InkSupply> = withContext(Dispatchers.IO) {
         if (host.isBlank()) return@withContext emptyList()
-        runCatching {
+        return@withContext try {
             val addr = InetAddress.getByName(host)
             var nextReqId = (System.nanoTime() and 0x1FFFFFFF).toInt().coerceAtLeast(1)
             DatagramSocket().use { socket ->
@@ -266,10 +266,14 @@ object SnmpDiscovery {
 
                 parseInkSuppliesFromMib(names, maxCaps, levels)
             }
-        }.getOrDefault(emptyList())
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            emptyList()
+        }
     }
 
-    private fun walkIntIndexedSubtree(
+    private suspend fun walkIntIndexedSubtree(
         socket: DatagramSocket,
         addr: InetAddress,
         port: Int,
@@ -282,6 +286,7 @@ object SnmpDiscovery {
         val prefixDot = "$prefixOid."
         val buf = ByteArray(2048)
         for (step in 0 until 24) {
+            currentCoroutineContext().ensureActive()
             val reqId = nextId()
             val pkt = buildSnmpGetNextPacket(requestId = reqId, oids = listOf(currentOid), community = community, version = 0)
             socket.send(DatagramPacket(pkt, pkt.size, addr, port))

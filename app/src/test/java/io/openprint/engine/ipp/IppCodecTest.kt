@@ -575,4 +575,40 @@ class IppCodecTest {
             out.writeShort(0)
         }
     }
+
+    @Test
+    fun parseJobListAlignsOptionalAttributesPerJobGroup() {
+        val baos = ByteArrayOutputStream()
+        DataOutputStream(baos).use { out ->
+            out.writeByte(2)
+            out.writeByte(0)
+            out.writeShort(0x0000)
+            out.writeInt(77)
+            out.writeByte(IppCodec.TAG_OPERATION_ATTRIBUTES)
+            strAttr(out, IppCodec.VAL_CHARSET, "attributes-charset", "utf-8")
+            strAttr(out, IppCodec.VAL_NATURAL_LANG, "attributes-natural-language", "en-us")
+            // Job 1 omits job-impressions and job-impressions-completed
+            out.writeByte(IppCodec.TAG_JOB_ATTRIBUTES)
+            intAttr(out, IppCodec.VAL_INTEGER, "job-id", 101)
+            strAttr(out, IppCodec.VAL_NAME_NO_LANG, "job-name", "First")
+            intAttr(out, IppCodec.VAL_ENUM, "job-state", 3)
+            // Job 2 includes job-impressions and job-impressions-completed
+            out.writeByte(IppCodec.TAG_JOB_ATTRIBUTES)
+            intAttr(out, IppCodec.VAL_INTEGER, "job-id", 102)
+            strAttr(out, IppCodec.VAL_NAME_NO_LANG, "job-name", "Second")
+            intAttr(out, IppCodec.VAL_ENUM, "job-state", 5)
+            intAttr(out, IppCodec.VAL_INTEGER, "job-impressions-completed", 2)
+            intAttr(out, IppCodec.VAL_INTEGER, "job-impressions", 4)
+            out.writeByte(IppCodec.TAG_END_OF_ATTRIBUTES)
+        }
+        val parsed = IppCodec.parseResponse(baos.toByteArray())!!
+        val jobs = IppCodec.parseJobList(parsed)
+        assertEquals(2, jobs.size)
+        assertEquals(101, jobs[0].jobId)
+        assertNull(jobs[0].impressionsCompleted)
+        assertNull(jobs[0].impressionsTotal)
+        assertEquals(102, jobs[1].jobId)
+        assertEquals(2, jobs[1].impressionsCompleted)
+        assertEquals(4, jobs[1].impressionsTotal)
+    }
 }

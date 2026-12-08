@@ -16,6 +16,8 @@ import java.io.BufferedOutputStream
 import java.io.IOException
 import java.io.OutputStream
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Clean-room Bluetooth Classic SPP (RFCOMM) transport for ESC/POS thermal receipt printers.
@@ -99,7 +101,25 @@ object BluetoothEscposTransport {
 
         val socket = device.createRfcommSocketToServiceRecord(SPP_UUID)
         return socket.use { sock ->
-            sock.connect()
+            val connectLatch = CountDownLatch(1)
+            var connectError: Throwable? = null
+            val connectThread = Thread({
+                try {
+                    sock.connect()
+                } catch (t: Throwable) {
+                    connectError = t
+                } finally {
+                    connectLatch.countDown()
+                }
+            }, "bt-rfcomm-connect").apply { isDaemon = true }
+            connectThread.start()
+            if (!connectLatch.await(10_000L, TimeUnit.MILLISECONDS)) {
+                runCatching { sock.close() }
+                throw IOException("Bluetooth connection timed out for ${printer.name}")
+            }
+            connectError?.let { err ->
+                throw (err as? IOException ?: IOException(err.message ?: "Bluetooth connect failed", err))
+            }
             BufferedOutputStream(sock.outputStream, 4096).use { out ->
                 val result = block(out)
                 out.flush()

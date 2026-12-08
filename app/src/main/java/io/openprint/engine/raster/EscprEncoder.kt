@@ -152,6 +152,9 @@ object EscprEncoder {
         // [12..13] BE16 y
         // [14]     compress (0 = uncompressed, 1 = per-pixel PackBits RLE)
         // [15..16] BE16 dataLen
+        require(x in 0..0xFFFF && y in 0..0xFFFF && payloadLen in 0..0xFFFF) {
+            "dsnd band header fields exceed 16-bit bounds: x=$x, y=$y, len=$payloadLen"
+        }
         val header = ByteArray(17)
         header[0] = 0x1B
         header[1] = 'd'.code.toByte()
@@ -178,8 +181,8 @@ object EscprEncoder {
     ) {
         require(width > 0 && height > 0) { "Invalid page dimensions: ${width}x$height" }
         require(height <= 0xFFFF) { "Height exceeds 16-bit dsnd y bound: $height" }
-        require(width <= 0xFFFF + MAX_BAND_PIXELS) {
-            "Width exceeds 16-bit dsnd x/len bounds: $width"
+        require(width <= 0xFFFF) {
+            "Width exceeds 16-bit dsnd x bound: $width"
         }
         val pixelCount = width.toLong() * height.toLong()
         require(pixelCount <= Int.MAX_VALUE && argbPixels.size.toLong() >= pixelCount) {

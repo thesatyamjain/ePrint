@@ -50,7 +50,7 @@ class SecurityAuditTest {
     @Test
     fun webUrlValidatorAcceptsAndNormalizesValidWebUrls() {
         val validCases = listOf(
-            "http://192.168.1.100:8080/report" to "http://192.168.1.100:8080/report",
+            "http://example.com:8080/report" to "http://example.com:8080/report",
             "https://openprint.io/manual.html" to "https://openprint.io/manual.html",
             "openprint.io/docs" to "https://openprint.io/docs",
             "  wikipedia.org  " to "https://wikipedia.org"
@@ -67,6 +67,24 @@ class SecurityAuditTest {
     fun webUrlValidatorRejectsBlankOrEmpty() {
         assertTrue(WebPagePrintHelper.sanitizeAndValidateUrl("").isFailure)
         assertTrue(WebPagePrintHelper.sanitizeAndValidateUrl("   ").isFailure)
+    }
+
+    @Test
+    fun webUrlValidatorRejectsSsrfHosts() {
+        val ssrfUrls = listOf(
+            "http://127.0.0.1:8080/admin",
+            "http://localhost/secret",
+            "http://192.168.1.100:8080/report",
+            "http://10.0.0.1/",
+            "http://172.16.0.1/",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://metadata.google.internal/computeMetadata/v1/",
+            "http://[::1]:8080/"
+        )
+        for (url in ssrfUrls) {
+            val result = WebPagePrintHelper.sanitizeAndValidateUrl(url)
+            assertTrue("Expected SSRF rejection for URL: $url", result.isFailure)
+        }
     }
 
     // =========================================================================

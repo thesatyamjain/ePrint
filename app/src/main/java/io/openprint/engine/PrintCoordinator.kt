@@ -353,7 +353,8 @@ object PrintCoordinator {
             }
         }
 
-        if (initialPlan != WirePlan.USB_ESCPR && allowFallback && preferredTransport == null && WirePlan.RAW_9100_ESCPR !in tried) {
+        val isLocalPlan = initialPlan in setOf(WirePlan.USB_ESCPR, WirePlan.USB_PCL, WirePlan.USB_PS, WirePlan.BT_ESCPOS)
+        if (!isLocalPlan && allowFallback && preferredTransport == null && WirePlan.RAW_9100_ESCPR !in tried) {
             val reason = lastErr.message?.take(60)?.ifBlank { "IPP error" } ?: "IPP error"
             onSwitchStatus("IPP failed ($reason); switching to Raw TCP 9100 (ESC/P-R)...")
             try {
@@ -1199,34 +1200,27 @@ object PrintCoordinator {
                 val pixels = IntArray(targetW * targetH)
                 val urfFile = File.createTempFile("openprint_sys_urf_", ".bin", context.cacheDir)
                 try {
-                    val pages = mutableListOf<Bitmap>()
-                    PageRenderer.renderPfdPagesToBitmaps(
-                        pfd = pfd,
-                        targetWidth = targetW,
-                        targetHeight = targetH,
-                        fitInside = !urfOptions.borderless && urfOptions.fitToPage
-                    ) { _, _, bmp ->
-                        if (isCombinedCancelled()) return@renderPfdPagesToBitmaps false
-                        pages.add(bmp.copy(Bitmap.Config.ARGB_8888, false))
-                        true
-                    }
-                    if (isCombinedCancelled()) {
-                        pages.forEach { it.recycle() }
-                        throw CancellationException("Cancelled")
-                    }
-                    if (pages.isEmpty()) error("Document contains no printable pages")
-                    try {
-                        BufferedOutputStream(FileOutputStream(urfFile), 32768).use { fOut ->
-                            UrfEncoder.writeStreamHeader(fOut, pages.size)
-                            pages.forEachIndexed { idx, bmp ->
-                                onProgress(idx.toFloat() / pages.size * 0.45f, "Rasterizing URF ${idx + 1}/${pages.size}")
-                                bmp.getPixels(pixels, 0, targetW, 0, 0, targetW, targetH)
-                                UrfEncoder.writePage(fOut, targetW, targetH, pixels, urfOptions)
+                    var renderedPages = 0
+                    BufferedOutputStream(FileOutputStream(urfFile), 32768).use { fOut ->
+                        PageRenderer.renderPfdPagesToBitmaps(
+                            pfd = pfd,
+                            targetWidth = targetW,
+                            targetHeight = targetH,
+                            fitInside = !urfOptions.borderless && urfOptions.fitToPage
+                        ) { idx, total, bmp ->
+                            if (isCombinedCancelled()) return@renderPfdPagesToBitmaps false
+                            if (renderedPages == 0) {
+                                UrfEncoder.writeStreamHeader(fOut, total)
                             }
+                            onProgress(idx.toFloat() / total.coerceAtLeast(1) * 0.45f, "Rasterizing URF ${idx + 1}/$total")
+                            bmp.getPixels(pixels, 0, targetW, 0, 0, targetW, targetH)
+                            UrfEncoder.writePage(fOut, targetW, targetH, pixels, urfOptions)
+                            renderedPages++
+                            true
                         }
-                    } finally {
-                        pages.forEach { it.recycle() }
                     }
+                    if (isCombinedCancelled()) throw CancellationException("Cancelled")
+                    if (renderedPages == 0) error("Document contains no printable pages")
                     val totalBytes = urfFile.length()
                     val res = IppClient.printDocument(
                         printer = printer,
@@ -1360,11 +1354,6 @@ object PrintCoordinator {
                 val pixels = IntArray(targetW * targetH)
                 var sentPages = 0
                 withEscprOutputStream(context, printer, plan) { out ->
-                    when (plan) {
-                        WirePlan.BT_ESCPOS -> EscposEncoder.writeInit(out)
-                        WirePlan.RAW_9100_PCL, WirePlan.USB_PCL -> Pcl5Encoder.writeJobHeader(out, effectiveOptions)
-                        else -> PostScriptEncoder.writeJobHeader(out, effectiveOptions, 1)
-                    }
                     PageRenderer.renderPfdPagesToBitmaps(
                         pfd = pfd,
                         targetWidth = targetW,
@@ -1372,6 +1361,13 @@ object PrintCoordinator {
                         fitInside = !effectiveOptions.borderless && escprFitToPage(effectiveOptions)
                     ) { idx, total, bmp ->
                         if (isCombinedCancelled()) return@renderPfdPagesToBitmaps false
+                        if (sentPages == 0) {
+                            when (plan) {
+                                WirePlan.BT_ESCPOS -> EscposEncoder.writeInit(out)
+                                WirePlan.RAW_9100_PCL, WirePlan.USB_PCL -> Pcl5Encoder.writeJobHeader(out, effectiveOptions)
+                                else -> PostScriptEncoder.writeJobHeader(out, effectiveOptions, total)
+                            }
+                        }
                         onProgress(idx.toFloat() / total.coerceAtLeast(1), "Sending ${plan.label} page ${idx + 1} of $total")
                         bmp.getPixels(pixels, 0, targetW, 0, 0, targetW, targetH)
                         when (plan) {
@@ -1446,6 +1442,14 @@ object PrintCoordinator {
             }
         }
 
+        if (printer.isBluetooth) {
+            return@withContext MaintenanceResult(
+                success = false,
+                method = "Bluetooth ESC/POS",
+                detail = "${action.label} is not supported on Bluetooth ESC/POS printers."
+            )
+        }
+
         val tcpResult = runCatching {
             Socket().use { socket ->
                 socket.connect(InetSocketAddress(printer.host, EscprEncoder.RAW_PORT), 3000)
@@ -1455,7 +1459,7 @@ object PrintCoordinator {
                     out.flush()
                 }
             }
-        }
+        }.onFailure { if (it is CancellationException) throw it }
         if (tcpResult.isSuccess) {
             return@withContext MaintenanceResult(
                 success = true,

@@ -27,9 +27,11 @@ object EscposEncoder {
         argbPixels: IntArray
     ) {
         require(width > 0 && height > 0) { "Dimensions must be positive" }
+        val widthBytes = (width + 7) / 8
+        require(widthBytes <= 0xFFFF) { "Width in bytes exceeds 16-bit GS v 0 bound: $widthBytes" }
+        require(height <= 0xFFFF) { "Height exceeds 16-bit GS v 0 bound: $height" }
         require(argbPixels.size >= width * height) { "Pixel buffer smaller than width*height" }
 
-        val widthBytes = (width + 7) / 8
         val mono = RasterDither.floydSteinberg1Bit(width, height, argbPixels)
 
         // GS v 0 m xL xH yL yH d1...dk (m = 0 normal)

@@ -7,6 +7,7 @@ import io.openprint.engine.model.PrintJobOptions
 import io.openprint.engine.model.PrinterCapabilities
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -35,7 +36,7 @@ object IppClient {
 
     private val nextRequestId = AtomicInteger(1)
 
-    private fun <T> runCatchingCancellable(block: () -> T): Result<T> = try {
+    private inline fun <T> runCatchingCancellable(block: () -> T): Result<T> = try {
         Result.success(block())
     } catch (ce: CancellationException) {
         throw ce
@@ -174,7 +175,7 @@ object IppClient {
                 )
             } catch (httpErr: IppHttpException) {
                 if (httpErr.httpStatus == 503) {
-                    Thread.sleep(700L)
+                    delay(700L)
                     result = submitPrintOnce(
                         printer = printer,
                         documentFormat = documentFormat,
@@ -204,7 +205,7 @@ object IppClient {
 
             // Retry once on transient server-error-busy (0x0501) after brief backoff
             if (result != null && !result.success && result.statusCode == 0x0501) {
-                Thread.sleep(700L)
+                delay(700L)
                 result = submitPrintOnce(
                     printer = printer,
                     documentFormat = documentFormat,

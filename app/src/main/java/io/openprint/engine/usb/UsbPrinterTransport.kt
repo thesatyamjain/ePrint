@@ -99,7 +99,11 @@ object UsbPrinterTransport {
         if (manager.hasPermission(device)) return true
 
         val deferred = CompletableDeferred<Boolean>()
-        pendingGrants.put(device.deviceId, deferred)?.cancel()
+        val existing = pendingGrants.putIfAbsent(device.deviceId, deferred)
+        if (existing != null) {
+            val granted = withTimeoutOrNull(30_000L) { existing.await() }
+            return granted == true || manager.hasPermission(device)
+        }
         val granted = try {
             val explicitIntent = Intent(appContext, UsbPermissionReceiver::class.java).apply {
                 action = ACTION_USB_PERMISSION

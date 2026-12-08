@@ -133,7 +133,8 @@ object IppCodec {
         val requestId: Int,
         val attributes: Map<String, List<IppValue>>,
         val trailingData: ByteArray = ByteArray(0),
-        val unsupportedAttributes: Map<String, List<IppValue>> = emptyMap()
+        val unsupportedAttributes: Map<String, List<IppValue>> = emptyMap(),
+        val jobAttributeGroups: List<Map<String, List<IppValue>>> = emptyList()
     ) {
         val isSuccess: Boolean get() = statusCode in 0x0000..0x00FF
 
@@ -452,6 +453,8 @@ object IppCodec {
 
         val attrs = linkedMapOf<String, MutableList<IppValue>>()
         val unsupportedAttrs = linkedMapOf<String, MutableList<IppValue>>()
+        val jobGroups = mutableListOf<MutableMap<String, MutableList<IppValue>>>()
+        var currentJobGroup: MutableMap<String, MutableList<IppValue>>? = null
         var currentGroup = -1
         var currentName: String? = null
         var collectionDepth = 0
@@ -462,13 +465,18 @@ object IppCodec {
             val tag = bytes[offset++].toInt() and 0xFF
             if (tag == TAG_END_OF_ATTRIBUTES) {
                 val trailing = if (offset < bytes.size) bytes.copyOfRange(offset, bytes.size) else ByteArray(0)
-                return IppResponse(major, minor, statusCode, requestId, attrs, trailing, unsupportedAttrs)
+                return IppResponse(major, minor, statusCode, requestId, attrs, trailing, unsupportedAttrs, jobGroups)
             }
             if (tag <= 0x0F) {
                 if (tag == 0x00) return null
                 currentGroup = tag
                 currentName = null
                 collectionDepth = 0
+                currentJobGroup = if (tag == TAG_JOB_ATTRIBUTES) {
+                    linkedMapOf<String, MutableList<IppValue>>().also { jobGroups += it }
+                } else {
+                    null
+                }
                 continue
             }
             if (currentGroup == -1) return null
@@ -510,6 +518,9 @@ object IppCodec {
             if (name != null) {
                 val targetMap = if (currentGroup == TAG_UNSUPPORTED_ATTRIBUTES) unsupportedAttrs else attrs
                 targetMap.getOrPut(name) { mutableListOf() }.add(decoded)
+                if (currentGroup == TAG_JOB_ATTRIBUTES) {
+                    currentJobGroup?.getOrPut(name) { mutableListOf() }?.add(decoded)
+                }
             }
         }
         return null
@@ -597,6 +608,25 @@ object IppCodec {
     }
 
     fun parseJobList(response: IppResponse): List<IppQueuedJob> {
+        if (response.jobAttributeGroups.isNotEmpty()) {
+            return response.jobAttributeGroups.mapNotNull { group ->
+                val id = group["job-id"]?.firstNotNullOfOrNull { (it as? IppValue.IntVal)?.value }
+                    ?: return@mapNotNull null
+                val name = group["job-name"]?.firstNotNullOfOrNull { (it as? IppValue.StrVal)?.value }
+                    ?.takeIf { it.isNotBlank() } ?: "Job #$id"
+                val st = group["job-state"]?.firstNotNullOfOrNull { (it as? IppValue.IntVal)?.value } ?: 3
+                val completed = group["job-impressions-completed"]?.firstNotNullOfOrNull { (it as? IppValue.IntVal)?.value }
+                val total = group["job-impressions"]?.firstNotNullOfOrNull { (it as? IppValue.IntVal)?.value }
+                IppQueuedJob(
+                    jobId = id,
+                    jobName = name,
+                    jobState = st,
+                    stateLabel = jobStateLabel(st),
+                    impressionsCompleted = completed,
+                    impressionsTotal = total
+                )
+            }
+        }
         val ids = response.intList("job-id")
         if (ids.isEmpty()) return emptyList()
         val names = response.stringList("job-name")
