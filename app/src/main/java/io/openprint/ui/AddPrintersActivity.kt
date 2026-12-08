@@ -136,6 +136,7 @@ class AddPrintersActivity : ComponentActivity() {
 
     private enum class ProtocolOption(val title: String, val badge: String) {
         IPP_RECOMMENDED("IPP", "631 • Recommended"),
+        IPPS("IPPS", "443 • TLS"),
         RAW_9100("Raw 9100", "ESC/P-R"),
         RAW_PCL("Raw 9100", "PCL5"),
         RAW_PS("Raw 9100", "PostScript"),
@@ -173,6 +174,11 @@ class AddPrintersActivity : ComponentActivity() {
                 ProtocolOption.IPP_RECOMMENDED -> {
                     transport = PrinterTransport.IPP
                     portText = "631"
+                    resourcePath = "/ipp/print"
+                }
+                ProtocolOption.IPPS -> {
+                    transport = PrinterTransport.IPPS
+                    portText = "443"
                     resourcePath = "/ipp/print"
                 }
                 ProtocolOption.RAW_9100 -> {
@@ -297,6 +303,7 @@ class AddPrintersActivity : ComponentActivity() {
                                     resourcePath = parsed.resourcePath
                                     transport = parsed.transport
                                     selectedProtocol = when (parsed.transport) {
+                                        PrinterTransport.IPPS -> ProtocolOption.IPPS
                                         PrinterTransport.RAW_ESCPR -> if (parsed.portText == "515") ProtocolOption.LPR_LPD else ProtocolOption.RAW_9100
                                         PrinterTransport.RAW_PCL -> ProtocolOption.RAW_PCL
                                         PrinterTransport.RAW_POSTSCRIPT -> ProtocolOption.RAW_PS

@@ -163,13 +163,13 @@ val StudioDarkColors = StudioColors(
     hairline = Color(0xFF323D47),
     inkPrimary = Color(0xFFF5F2EA),
     inkMuted = Color(0xFF9BA5B0),
-    inkSubtle = Color(0xFF7A8794),
+    inkSubtle = Color(0xFF919CA8),
     accentPress = Color(0xFFE07048),
     accentPressSoft = Color(0xFF3D241C),
     accentPressInk = Color(0xFFF9A488),
     readyPine = Color(0xFF34A87C),
     readyPineSoft = Color(0xFF1B362C),
-    alertVenetian = Color(0xFFE05A4E),
+    alertVenetian = Color(0xFFF27A6F),
     alertVenetianSoft = Color(0xFF3D1F1C),
     scanAccent = Color(0xFF00BCD4),
     scanAccentSoft = Color(0xFF102830),
@@ -1181,7 +1181,7 @@ fun <T> StudioSegmentedControl(
             border = BorderStroke(1.dp, c.hairline),
             shadowElevation = 2.dp,
             modifier = Modifier
-                .offset(x = itemWidth * animatedIndex)
+                .graphicsLayer { translationX = (itemWidth * animatedIndex).toPx() }
                 .width(itemWidth)
                 .height(40.dp)
         ) {}

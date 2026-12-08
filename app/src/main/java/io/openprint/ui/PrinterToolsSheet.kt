@@ -48,6 +48,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -101,6 +102,7 @@ import io.openprint.ui.theme.bouncyClickable
 import io.openprint.ui.theme.dialogEntrance
 import io.openprint.ui.theme.isReducedMotion
 import io.openprint.ui.theme.tabular
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
@@ -129,6 +131,11 @@ fun PrinterToolsSheet(
     var diagLoading by remember(selectedPrinter?.id) { mutableStateOf(false) }
     var diagAttempted by remember(selectedPrinter?.id) { mutableStateOf(false) }
     var webLaunchError by remember(selectedPrinter?.id) { mutableStateOf<String?>(null) }
+    var diagJob by remember { mutableStateOf<Job?>(null) }
+
+    DisposableEffect(selectedPrinter?.id) {
+        onDispose { diagJob?.cancel() }
+    }
 
     var wifiQrInput by rememberSaveable { mutableStateOf("") }
     var wifiActionStatus by rememberSaveable { mutableStateOf<String?>(null) }
@@ -354,14 +361,23 @@ fun PrinterToolsSheet(
                         onClick = {
                             val target = selectedPrinter ?: return@StudioPrimaryButton
                             StudioHaptics.tick(haptic)
+                            diagJob?.cancel()
                             diagLoading = true
-                            scope.launch {
-                                val diagRes = SnmpDiscovery.queryPrinterDiagnostics(target.host)
-                                val inkRes = SnmpDiscovery.queryInkSupplies(target.host)
-                                diagnostics = diagRes
-                                inkSupplies = inkRes
-                                diagLoading = false
-                                diagAttempted = true
+                            val requestPrinterId = target.id
+                            diagJob = scope.launch {
+                                try {
+                                    val diagRes = SnmpDiscovery.queryPrinterDiagnostics(target.host)
+                                    val inkRes = SnmpDiscovery.queryInkSupplies(target.host)
+                                    if (selectedPrinter?.id == requestPrinterId) {
+                                        diagnostics = diagRes
+                                        inkSupplies = inkRes
+                                        diagAttempted = true
+                                    }
+                                } finally {
+                                    if (selectedPrinter?.id == requestPrinterId) {
+                                        diagLoading = false
+                                    }
+                                }
                             }
                         },
                         modifier = Modifier.weight(1f)
@@ -840,10 +856,10 @@ private fun InkSupplyGaugeHud(
                 supplies
             } else {
                 listOf(
-                    InkSupply("Black (K)", 0xFF18222C, if (diagAttempted) 0 else 85),
-                    InkSupply("Cyan (C)", 0xFF009FE3, if (diagAttempted) 0 else 72),
-                    InkSupply("Magenta (M)", 0xFFE5007D, if (diagAttempted) 0 else 64),
-                    InkSupply("Yellow (Y)", 0xFFFFB800, if (diagAttempted) 0 else 90)
+                    InkSupply("Black (K)", 0xFF18222C, -1),
+                    InkSupply("Cyan (C)", 0xFF009FE3, -1),
+                    InkSupply("Magenta (M)", 0xFFE5007D, -1),
+                    InkSupply("Yellow (Y)", 0xFFFFB800, -1)
                 )
             }
 
@@ -879,8 +895,9 @@ private fun InkVialGauge(
 ) {
     val palette = StudioPalette.current
     val reducedMotion = isReducedMotion()
-    val clampedPercent = levelPercent.coerceIn(0, 100)
-    val levelFraction = clampedPercent / 100f
+    val isKnown = !isPlaceholder && levelPercent >= 0
+    val clampedPercent = if (isKnown) levelPercent.coerceIn(0, 100) else 0
+    val levelFraction = if (isKnown) clampedPercent / 100f else 0f
     val animatedLevel by animateFloatAsState(
         targetValue = levelFraction,
         animationSpec = if (reducedMotion) snap() else tween(700, easing = StudioMotion.EaseOutExpo),
@@ -891,7 +908,7 @@ private fun InkVialGauge(
         resolveInkChannelMeta(name, colorHex, palette.isDark)
     }
 
-    val isLow = !isPlaceholder && clampedPercent in 0..15
+    val isLow = isKnown && clampedPercent in 0..15
     val badgeBg by animateColorAsState(
         targetValue = if (isLow) palette.alertVenetianSoft else palette.matteWell,
         animationSpec = if (reducedMotion) snap() else tween(StudioMotion.QuickDurationMs),
@@ -901,8 +918,12 @@ private fun InkVialGauge(
     Column(
         modifier = modifier
             .semantics(mergeDescendants = true) {
-                contentDescription = "${channelMeta.fullName} ink $clampedPercent percent" +
-                    if (isLow) ", low ink alert" else ""
+                contentDescription = if (isKnown) {
+                    "${channelMeta.fullName} ink $clampedPercent percent" +
+                        if (isLow) ", low ink alert" else ""
+                } else {
+                    "${channelMeta.fullName} ink level unknown"
+                }
             },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -958,7 +979,11 @@ private fun InkVialGauge(
 
         // Tabular percentage + accessible low-ink label
         Text(
-            text = if (isLow) "$clampedPercent% LOW" else "$clampedPercent%",
+            text = when {
+                !isKnown -> "--"
+                isLow -> "$clampedPercent% LOW"
+                else -> "$clampedPercent%"
+            },
             style = MaterialTheme.typography.labelSmall.copy(
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.SemiBold,

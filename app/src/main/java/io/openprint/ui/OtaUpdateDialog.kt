@@ -223,14 +223,17 @@ fun OtaUpdateDialog(
                 if (showSkipAction && !isDownloading && downloadedApk == null) {
                     TextButton(
                         onClick = onSkipVersion,
-                        modifier = Modifier.padding(end = 2.dp)
+                        modifier = Modifier
+                            .padding(end = 2.dp)
+                            .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
                     ) {
                         Text("Skip", color = c.inkMuted)
                     }
                 }
                 TextButton(
                     enabled = !isDownloading,
-                    onClick = onDismiss
+                    onClick = onDismiss,
+                    modifier = Modifier.defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
                 ) {
                     Text("Later", color = c.inkPrimary)
                 }
