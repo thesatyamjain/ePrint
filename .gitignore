@@ -11,6 +11,7 @@ app/build/
 local.properties
 keystore.properties
 *.jks
+!app/keystore/openprint-signing.jks
 *.keystore
 *.p12
 

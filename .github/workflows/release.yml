@@ -158,7 +158,11 @@ jobs:
             echo "RELEASE_KEY_ALIAS=${{ secrets.RELEASE_KEY_ALIAS }}" >> $GITHUB_ENV
             echo "RELEASE_KEY_PASSWORD=${{ secrets.RELEASE_KEY_PASSWORD }}" >> $GITHUB_ENV
           else
-            echo "No RELEASE_KEYSTORE_BASE64 secret set; falling back to debug signing config."
+            echo "Using repository signing keystore (consistent OTA updates)..."
+            echo "RELEASE_KEYSTORE_PATH=$(pwd)/app/keystore/openprint-signing.jks" >> $GITHUB_ENV
+            echo "RELEASE_KEYSTORE_PASSWORD=android" >> $GITHUB_ENV
+            echo "RELEASE_KEY_ALIAS=androiddebugkey" >> $GITHUB_ENV
+            echo "RELEASE_KEY_PASSWORD=android" >> $GITHUB_ENV
           fi
 
       - name: Build Release APK & Bundle
