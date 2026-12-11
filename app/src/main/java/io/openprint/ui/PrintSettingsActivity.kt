@@ -480,7 +480,36 @@ class PrintSettingsActivity : ComponentActivity() {
                 }
             }
 
-            // Group 5: Reset & Storage
+            // Group 5: Help & About
+            SettingsGroupCard(
+                sectionLabel = "Help & About",
+                subtitle = "Troubleshooting guides, local-first privacy details, and welcome walkthrough."
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        StudioHaptics.tick(haptic)
+                        startActivity(Intent(this@PrintSettingsActivity, HelpAndAboutActivity::class.java))
+                    },
+                    shape = RoundedCornerShape(StudioPalette.ControlRadius),
+                    border = BorderStroke(1.dp, palette.hairline),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = palette.inkPrimary
+                    ),
+                    contentPadding = PaddingValues(horizontal = StudioSpacing.lg, vertical = StudioSpacing.md),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minWidth = StudioSpacing.MinTouchTarget, minHeight = 48.dp)
+                        .pressDamp()
+                ) {
+                    Text(
+                        text = "Open Help, Troubleshooting & About",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            // Group 6: Reset & Storage
             SettingsGroupCard(
                 sectionLabel = "Reset & Storage",
                 subtitle = "Manage cached preferences and restore factory defaults.",

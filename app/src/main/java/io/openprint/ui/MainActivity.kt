@@ -382,6 +382,13 @@ class MainActivity : ComponentActivity() {
         val scope = rememberCoroutineScope()
 
         var showToolsSheet by rememberSaveable { mutableStateOf(false) }
+        var showOnboarding by rememberSaveable {
+            mutableStateOf(!PrinterStore.isOnboardingCompleted(this@MainActivity) && activePick == null)
+        }
+        var showPrinterDetailDialog by rememberSaveable { mutableStateOf(false) }
+        var printHistory by remember {
+            mutableStateOf(PrinterStore.loadPrintHistory(this@MainActivity))
+        }
         var scanSeed by remember { mutableIntStateOf(0) }
         var isScanning by remember { mutableStateOf(true) }
         var printers by remember { mutableStateOf<List<DiscoveredPrinter>>(emptyList()) }
@@ -537,9 +544,25 @@ class MainActivity : ComponentActivity() {
             printQueue = printQueue + retried
         }
 
+        fun recordHistory(job: QueuedPrintJob, statusLabel: String) {
+            val entry = PrinterStore.PrintJobHistoryEntry(
+                id = job.id,
+                title = job.title,
+                printerName = job.printer.name,
+                pageCount = job.docInfo?.pageCount ?: job.bitmaps.size,
+                copies = job.options.copies,
+                status = statusLabel,
+                summary = job.pageSummary,
+                timestampMs = System.currentTimeMillis()
+            )
+            PrinterStore.recordPrintHistory(this@MainActivity, entry)
+            printHistory = PrinterStore.loadPrintHistory(this@MainActivity)
+        }
+
         fun cancelActiveJob() {
             val processingJobId = (jobState as? JobState.PrinterProcessing)?.jobId
-            val target = activeQueueJob?.printer ?: printers.firstOrNull { it.id == selectedPrinterId }
+            val activeSnapshot = activeQueueJob
+            val target = activeSnapshot?.printer ?: printers.firstOrNull { it.id == selectedPrinterId }
             val currentId = activeQueueJobId
             activeQueueJobId = null
             activePrintJob?.cancel()
@@ -548,6 +571,9 @@ class MainActivity : ComponentActivity() {
             if (currentId != null) {
                 updateQueueJob(currentId) {
                     it.copy(status = QueuedJobStatus.CANCELLED, jobState = JobState.Cancelled)
+                }
+                if (activeSnapshot != null) {
+                    recordHistory(activeSnapshot, "CANCELLED")
                 }
             }
             if (processingJobId != null && target != null) {
@@ -585,6 +611,9 @@ class MainActivity : ComponentActivity() {
                             updateQueueJob(next.id) {
                                 it.copy(status = nextStatus, jobState = state)
                             }
+                            if (nextStatus != QueuedJobStatus.PRINTING) {
+                                recordHistory(next, nextStatus.name)
+                            }
                         }
                     }
                 }
@@ -618,6 +647,7 @@ class MainActivity : ComponentActivity() {
                             updateQueueJob(next.id) {
                                 it.copy(status = QueuedJobStatus.FAILED, jobState = failed)
                             }
+                            recordHistory(next, QueuedJobStatus.FAILED.name)
                         }
                     }
                 } finally {
@@ -819,6 +849,16 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        if (showOnboarding) {
+            OnboardingScreen(
+                onComplete = {
+                    PrinterStore.setOnboardingCompleted(this@MainActivity, true)
+                    showOnboarding = false
+                }
+            )
+            return
+        }
+
         var isSheetCollapsed by rememberSaveable { mutableStateOf(false) }
 
         val c = StudioPalette.current
@@ -989,6 +1029,11 @@ class MainActivity : ComponentActivity() {
                                 selectedPrinterHost = printer.host
                                 showPrinterSheet = false
                             },
+                            onInspectPrinter = {
+                                if (selectedPrinter != null) {
+                                    showPrinterDetailDialog = true
+                                }
+                            },
                             onAddManualPrinter = {
                                 startActivity(Intent(this@MainActivity, AddPrintersActivity::class.java))
                             },
@@ -1155,9 +1200,19 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            if (showPrinterDetailDialog && selectedPrinter != null) {
+                PrinterDetailDialog(
+                    printer = selectedPrinter,
+                    onOpenTools = { showToolsSheet = true },
+                    onPrinterRemoved = { scanSeed++ },
+                    onDismiss = { showPrinterDetailDialog = false }
+                )
+            }
+
             if (showQueueDialog) {
                 PrintQueueDialog(
                     queue = printQueue,
+                    history = printHistory,
                     onCancelActive = { cancelActiveJob() },
                     onMoveUp = { jobId ->
                         val idx = printQueue.indexOfFirst { it.id == jobId }
@@ -1178,6 +1233,10 @@ class MainActivity : ComponentActivity() {
                         printQueue = printQueue.filter {
                             it.status == QueuedJobStatus.QUEUED || it.status == QueuedJobStatus.PRINTING
                         }
+                    },
+                    onClearHistory = {
+                        PrinterStore.clearPrintHistory(this@MainActivity)
+                        printHistory = emptyList()
                     },
                     onDismiss = { showQueueDialog = false }
                 )
@@ -1338,6 +1397,7 @@ class MainActivity : ComponentActivity() {
         onPrint: () -> Unit,
         onTogglePrinterList: () -> Unit,
         onSelectPrinter: (DiscoveredPrinter) -> Unit,
+        onInspectPrinter: () -> Unit,
         onAddManualPrinter: () -> Unit,
         onRefreshPrinters: () -> Unit,
         onScanPagesChange: (List<CapturedScanPage>) -> Unit,
@@ -2405,10 +2465,17 @@ class MainActivity : ComponentActivity() {
                                                 isScannerMode -> scanAccent.copy(alpha = 0.45f)
                                                 else -> c.readyPine.copy(alpha = 0.40f)
                                             }
-                                        )
+                                        ),
+                                        modifier = if (!isScannerMode && selectedPrinter != null) {
+                                            Modifier
+                                                .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
+                                                .bouncyClickable(targetScale = 0.94f, role = Role.Button, onClick = onInspectPrinter)
+                                        } else {
+                                            Modifier
+                                        }
                                     ) {
                                         Text(
-                                            text = statusPillText,
+                                            text = if (!isScannerMode && selectedPrinter != null) "Details" else statusPillText,
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.SemiBold,
                                             color = when {
@@ -2416,7 +2483,7 @@ class MainActivity : ComponentActivity() {
                                                 isScannerMode -> scanAccentInk
                                                 else -> c.readyPine
                                             },
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                         )
                                     }
                                     Box(modifier = Modifier.graphicsLayer { rotationZ = chevronRot }) {
@@ -5709,14 +5776,17 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun PrintQueueDialog(
         queue: List<QueuedPrintJob>,
+        history: List<PrinterStore.PrintJobHistoryEntry>,
         onCancelActive: () -> Unit,
         onMoveUp: (Long) -> Unit,
         onRemove: (Long) -> Unit,
         onRetry: (QueuedPrintJob) -> Unit,
         onClearFinished: () -> Unit,
+        onClearHistory: () -> Unit,
         onDismiss: () -> Unit
     ) {
         val c = StudioPalette.current
+        var showHistoryTab by rememberSaveable { mutableStateOf(false) }
         val activeJobs = remember(queue) { queue.filter { it.status == QueuedJobStatus.PRINTING } }
         val queuedJobs = remember(queue) { queue.filter { it.status == QueuedJobStatus.QUEUED } }
         val finishedJobs = remember(queue) {
@@ -5767,7 +5837,7 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm), verticalAlignment = Alignment.CenterVertically) {
-                            if (finishedJobs.isNotEmpty()) {
+                            if ((!showHistoryTab && finishedJobs.isNotEmpty()) || (showHistoryTab && history.isNotEmpty())) {
                                 Surface(
                                     shape = RoundedCornerShape(StudioPalette.BadgeRadius),
                                     color = c.paperCanvas,
@@ -5775,7 +5845,11 @@ class MainActivity : ComponentActivity() {
                                     modifier = Modifier
                                         .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
                                         .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
-                                        .bouncyClickable(targetScale = 0.95f, role = Role.Button, onClick = onClearFinished)
+                                        .bouncyClickable(
+                                            targetScale = 0.95f,
+                                            role = Role.Button,
+                                            onClick = if (showHistoryTab) onClearHistory else onClearFinished
+                                        )
                                 ) {
                                     Box(
                                         contentAlignment = Alignment.Center,
@@ -5784,7 +5858,7 @@ class MainActivity : ComponentActivity() {
                                             .padding(horizontal = StudioSpacing.md)
                                     ) {
                                         Text(
-                                            text = "Clear done",
+                                            text = if (showHistoryTab) "Clear history" else "Clear done",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.SemiBold,
                                             color = c.inkMuted
@@ -5803,9 +5877,85 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
+                    StudioSegmentedControl(
+                        items = listOf(false, true),
+                        selectedItem = showHistoryTab,
+                        onSelect = { showHistoryTab = it },
+                        labelProvider = { isHistory -> if (isHistory) "History (${history.size})" else "Queue (${queue.size})" }
+                    )
+
                     HorizontalDivider(color = c.hairline)
 
-                    if (queue.isEmpty()) {
+                    if (showHistoryTab) {
+                        if (history.isEmpty()) {
+                            StudioEmptyState(
+                                title = "No print history yet",
+                                message = "Completed, failed, and cancelled print jobs will appear here.",
+                                icon = { tint -> StudioIcons.Queue(tint = tint, size = 26.dp) }
+                            )
+                        } else {
+                            val timeFormatter = remember {
+                                java.text.SimpleDateFormat("MMM d, HH:mm", java.util.Locale.getDefault())
+                            }
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f, fill = false),
+                                verticalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
+                            ) {
+                                items(history, key = { "hist_${it.id}" }) { entry ->
+                                    val tone = when (entry.status) {
+                                        "COMPLETED" -> StudioBadgeTone.Ready
+                                        "FAILED" -> StudioBadgeTone.Alert
+                                        else -> StudioBadgeTone.Neutral
+                                    }
+                                    val statusText = when (entry.status) {
+                                        "COMPLETED" -> "Done"
+                                        "FAILED" -> "Failed"
+                                        "CANCELLED" -> "Cancelled"
+                                        else -> entry.status
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(StudioPalette.ControlRadius),
+                                        color = c.paperCanvas,
+                                        border = BorderStroke(1.dp, c.hairline),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(StudioSpacing.md),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    text = entry.title,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = c.inkPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "${entry.printerName} · ${entry.pageCount}p × ${entry.copies} · ${timeFormatter.format(java.util.Date(entry.timestampMs))}",
+                                                    style = MaterialTheme.typography.labelSmall.tabular(),
+                                                    color = c.inkMuted,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Spacer(Modifier.width(StudioSpacing.sm))
+                                            StudioStatusBadge(text = statusText, tone = tone)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else if (queue.isEmpty()) {
                         StudioEmptyState(
                             title = "Print queue is empty",
                             message = "Tap Print on any document or scan to start or queue jobs.",

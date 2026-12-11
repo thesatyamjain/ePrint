@@ -23,6 +23,9 @@ object PrinterStore {
     private const val KEY_MANUAL_PRINTERS = "manual_printers_v1"
     private const val KEY_SNMP_ENABLED = "snmp_enabled"
     private const val KEY_ESCPR_FALLBACK = "escpr_fallback_enabled"
+    private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed_v1"
+    private const val KEY_PRINT_HISTORY = "print_history_v1"
+    private const val MAX_HISTORY_ENTRIES = 50
 
     // Last-used equipment
     const val KEY_LAST_PRINTER_ID = "last_selected_printer_id"
@@ -325,4 +328,98 @@ object PrinterStore {
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    // Onboarding one-way gate
+    fun isOnboardingCompleted(context: Context): Boolean =
+        isOnboardingCompleted(prefs(context))
+
+    fun isOnboardingCompleted(p: SharedPreferences): Boolean =
+        p.getBoolean(KEY_ONBOARDING_COMPLETED, false)
+
+    fun setOnboardingCompleted(context: Context, completed: Boolean) {
+        setOnboardingCompleted(prefs(context), completed)
+    }
+
+    fun setOnboardingCompleted(p: SharedPreferences, completed: Boolean) {
+        p.edit().putBoolean(KEY_ONBOARDING_COMPLETED, completed).apply()
+    }
+
+    // Completed print job history
+    data class PrintJobHistoryEntry(
+        val id: Long,
+        val title: String,
+        val printerName: String,
+        val pageCount: Int,
+        val copies: Int,
+        val status: String,
+        val summary: String,
+        val timestampMs: Long
+    )
+
+    fun loadPrintHistory(context: Context): List<PrintJobHistoryEntry> =
+        loadPrintHistory(prefs(context))
+
+    fun loadPrintHistory(p: SharedPreferences): List<PrintJobHistoryEntry> {
+        val raw = p.getString(KEY_PRINT_HISTORY, null).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return raw.lineSequence()
+            .filter { it.isNotBlank() }
+            .mapNotNull { line ->
+                val parts = line.split('|')
+                if (parts.size < 8) return@mapNotNull null
+                val id = parts[0].toLongOrNull() ?: return@mapNotNull null
+                val title = parts[1].trim().ifBlank { "Untitled Document" }
+                val printerName = parts[2].trim().ifBlank { "Unknown Printer" }
+                val pageCount = parts[3].toIntOrNull()?.coerceAtLeast(0) ?: 0
+                val copies = parts[4].toIntOrNull()?.coerceAtLeast(1) ?: 1
+                val status = parts[5].trim().ifBlank { "COMPLETED" }
+                val summary = parts[6].trim()
+                val timestampMs = parts[7].toLongOrNull() ?: 0L
+                PrintJobHistoryEntry(
+                    id = id,
+                    title = title,
+                    printerName = printerName,
+                    pageCount = pageCount,
+                    copies = copies,
+                    status = status,
+                    summary = summary,
+                    timestampMs = timestampMs
+                )
+            }
+            .toList()
+    }
+
+    @Synchronized
+    fun recordPrintHistory(context: Context, entry: PrintJobHistoryEntry) {
+        recordPrintHistory(prefs(context), entry)
+    }
+
+    @Synchronized
+    fun recordPrintHistory(p: SharedPreferences, entry: PrintJobHistoryEntry) {
+        val existing = loadPrintHistory(p).filterNot { it.id == entry.id }
+        val updated = (listOf(entry) + existing).take(MAX_HISTORY_ENTRIES)
+        val serialized = updated.joinToString("\n") { item ->
+            listOf(
+                item.id.toString(),
+                sanitizeField(item.title),
+                sanitizeField(item.printerName),
+                item.pageCount.coerceAtLeast(0).toString(),
+                item.copies.coerceAtLeast(1).toString(),
+                sanitizeField(item.status),
+                sanitizeField(item.summary),
+                item.timestampMs.toString()
+            ).joinToString("|")
+        }
+        p.edit().putString(KEY_PRINT_HISTORY, serialized).apply()
+    }
+
+    @Synchronized
+    fun clearPrintHistory(context: Context) {
+        clearPrintHistory(prefs(context))
+    }
+
+    @Synchronized
+    fun clearPrintHistory(p: SharedPreferences) {
+        p.edit().remove(KEY_PRINT_HISTORY).apply()
+    }
 }

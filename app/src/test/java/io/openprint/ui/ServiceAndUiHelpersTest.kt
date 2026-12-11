@@ -426,6 +426,58 @@ class ServiceAndUiHelpersTest {
         assertEquals(0f, MainActivity.computeUnifiedJobProgress(io.openprint.engine.model.JobState.Cancelled)!!, 0.0001f)
     }
 
+    @Test
+    fun printerStorePersistsOnboardingAndPrintHistory() {
+        val fakePrefs = FakeSharedPreferences()
+
+        assertTrue(!PrinterStore.isOnboardingCompleted(fakePrefs))
+        PrinterStore.setOnboardingCompleted(fakePrefs, true)
+        assertTrue(PrinterStore.isOnboardingCompleted(fakePrefs))
+
+        assertTrue(PrinterStore.loadPrintHistory(fakePrefs).isEmpty())
+        PrinterStore.recordPrintHistory(
+            fakePrefs,
+            PrinterStore.PrintJobHistoryEntry(
+                id = 101L,
+                title = "Invoice | May\n2026",
+                printerName = "EPSON L6170",
+                pageCount = 3,
+                copies = 2,
+                status = "COMPLETED",
+                summary = "3p x2",
+                timestampMs = 1_700_000_000_000L
+            )
+        )
+        val loaded = PrinterStore.loadPrintHistory(fakePrefs)
+        assertEquals(1, loaded.size)
+        assertEquals("Invoice   May 2026", loaded[0].title)
+        assertEquals(3, loaded[0].pageCount)
+        assertEquals(2, loaded[0].copies)
+        assertEquals("COMPLETED", loaded[0].status)
+
+        for (i in 1L..55L) {
+            PrinterStore.recordPrintHistory(
+                fakePrefs,
+                PrinterStore.PrintJobHistoryEntry(
+                    id = 200L + i,
+                    title = "Doc $i",
+                    printerName = "Printer",
+                    pageCount = 1,
+                    copies = 1,
+                    status = "COMPLETED",
+                    summary = "1p",
+                    timestampMs = 1_700_000_000_000L + i
+                )
+            )
+        }
+        val capped = PrinterStore.loadPrintHistory(fakePrefs)
+        assertEquals(50, capped.size)
+        assertEquals(255L, capped.first().id)
+
+        PrinterStore.clearPrintHistory(fakePrefs)
+        assertTrue(PrinterStore.loadPrintHistory(fakePrefs).isEmpty())
+    }
+
     private class FakeSharedPreferences : SharedPreferences {
         private val data = mutableMapOf<String, Any>()
 

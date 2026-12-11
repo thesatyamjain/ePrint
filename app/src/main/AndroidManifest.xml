@@ -84,6 +84,11 @@
             android:exported="true"
             android:label="@string/settings_title" />
 
+        <activity
+            android:name=".ui.HelpAndAboutActivity"
+            android:exported="false"
+            android:label="Help &amp; About" />
+
         <service
             android:name=".service.OpenPrintService"
             android:exported="true"
