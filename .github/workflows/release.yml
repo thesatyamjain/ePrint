@@ -36,17 +36,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Push Release Tag
-        if: github.event_name == 'workflow_dispatch'
-        run: |
-          TAG="${{ needs.init.outputs.tag }}"
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          if ! git rev-parse "$TAG" >/dev/null 2>&1; then
-            git tag "$TAG"
-            git push origin "$TAG"
-          fi
-
       - name: Determine & Create Release Tag
         id: release-tag
         run: |
