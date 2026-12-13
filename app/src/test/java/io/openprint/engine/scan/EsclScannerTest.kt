@@ -368,6 +368,120 @@ class EsclScannerTest {
         assertTrue("Expected HTTP 503 hint, got: $msg", msg.contains("503") && msg.contains("20s") && msg.contains("Processing"))
     }
 
+    @Test
+    fun loopbackScanPagesDrainsMultiPageAdfUntil404() = runBlocking {
+        val page1 = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0x01, 0xFF.toByte(), 0xD9.toByte())
+        val page2 = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0x02, 0xFF.toByte(), 0xD9.toByte())
+        val page3 = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0x03, 0xFF.toByte(), 0xD9.toByte())
+        val nextDocCalls = AtomicInteger(0)
+        val observedFeeder = AtomicBoolean(false)
+
+        val serverSocket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        val port = serverSocket.localPort
+        val serverThread = thread(isDaemon = true) {
+            serverSocket.use { srv ->
+                // 1: POST /eSCL/ScanJobs
+                // 2: GET NextDocument -> 200 page1
+                // 3: GET NextDocument -> 503
+                // 4: GET NextDocument -> 200 page2
+                // 5: GET NextDocument -> 200 page3
+                // 6: GET NextDocument -> 404 (ADF drained)
+                repeat(6) {
+                    srv.accept().use { conn ->
+                        val (headers, body) = readHttpRequest(conn.getInputStream())
+                        val requestLine = headers.lineSequence().firstOrNull().orEmpty()
+                        val out = conn.getOutputStream()
+                        when {
+                            requestLine.startsWith("POST /eSCL/ScanJobs ") -> {
+                                val reqXml = String(body, StandardCharsets.UTF_8)
+                                observedFeeder.set(reqXml.contains("<pwg:InputSource>Feeder</pwg:InputSource>"))
+                                writeHttpResponse(
+                                    out,
+                                    status = "201 Created",
+                                    extraHeaders = mapOf("Location" to "/eSCL/ScanJobs/adf-7")
+                                )
+                            }
+                            requestLine.startsWith("GET /eSCL/ScanJobs/adf-7/NextDocument ") -> {
+                                when (nextDocCalls.incrementAndGet()) {
+                                    1 -> writeHttpResponse(out, "200 OK", "image/jpeg", body = page1)
+                                    2 -> writeHttpResponse(out, "503 Service Unavailable", extraHeaders = mapOf("Retry-After" to "0"))
+                                    3 -> writeHttpResponse(out, "200 OK", "image/jpeg", body = page2)
+                                    4 -> writeHttpResponse(out, "200 OK", "image/jpeg", body = page3)
+                                    else -> writeHttpResponse(out, "404 Not Found")
+                                }
+                            }
+                            else -> writeHttpResponse(out, status = "400 Bad Request")
+                        }
+                    }
+                }
+            }
+        }
+
+        val endpoint = EsclScannerEndpoint(
+            id = "test:escl:adf",
+            name = "Loopback ADF Scanner",
+            host = "127.0.0.1",
+            port = port
+        )
+        val result = EsclScannerClient.scanPages(endpoint = endpoint, source = "Feeder")
+        serverThread.join(3000)
+
+        assertTrue("ADF scanPages failed: ${result.exceptionOrNull()}", result.isSuccess)
+        assertTrue(observedFeeder.get())
+        val pages = result.getOrThrow()
+        assertEquals(3, pages.size)
+        assertArrayEquals(page1, pages[0])
+        assertArrayEquals(page2, pages[1])
+        assertArrayEquals(page3, pages[2])
+    }
+
+    @Test
+    fun loopbackScanPagesAdfEmptyFeeder404FailsAndDeletesJob() = runBlocking {
+        val deleteCalled = AtomicBoolean(false)
+        val serverSocket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        val port = serverSocket.localPort
+        val serverThread = thread(isDaemon = true) {
+            serverSocket.use { srv ->
+                repeat(3) {
+                    srv.accept().use { conn ->
+                        val (headers, _) = readHttpRequest(conn.getInputStream())
+                        val requestLine = headers.lineSequence().firstOrNull().orEmpty()
+                        val out = conn.getOutputStream()
+                        when {
+                            requestLine.startsWith("POST /eSCL/ScanJobs ") -> {
+                                writeHttpResponse(
+                                    out,
+                                    status = "201 Created",
+                                    extraHeaders = mapOf("Location" to "/eSCL/ScanJobs/adf-empty")
+                                )
+                            }
+                            requestLine.startsWith("GET /eSCL/ScanJobs/adf-empty/NextDocument ") -> {
+                                writeHttpResponse(out, status = "404 Not Found")
+                            }
+                            requestLine.startsWith("DELETE /eSCL/ScanJobs/adf-empty ") -> {
+                                deleteCalled.set(true)
+                                writeHttpResponse(out, status = "200 OK")
+                            }
+                            else -> writeHttpResponse(out, status = "400 Bad Request")
+                        }
+                    }
+                }
+            }
+        }
+
+        val endpoint = EsclScannerEndpoint(
+            id = "test:escl:adf-empty",
+            name = "Loopback Empty ADF",
+            host = "127.0.0.1",
+            port = port
+        )
+        val result = EsclScannerClient.scanPages(endpoint = endpoint, source = "ADF")
+        serverThread.join(2000)
+
+        assertTrue(result.isFailure)
+        assertTrue("Expected DELETE cleanup when ADF yields 0 pages", deleteCalled.get())
+    }
+
     private fun writeHttpResponse(
         out: java.io.OutputStream,
         status: String,

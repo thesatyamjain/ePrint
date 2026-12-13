@@ -353,6 +353,9 @@ object EsclScannerClient {
             Result.failure(lastError ?: IllegalStateException("Could not query scanner capabilities"))
         }
 
+    internal fun isFeederSource(source: String): Boolean =
+        source.equals("Feeder", ignoreCase = true) || source.equals("ADF", ignoreCase = true)
+
     suspend fun scanPage(
         endpoint: EsclScannerEndpoint,
         dpi: Int = 300,
@@ -362,11 +365,33 @@ object EsclScannerClient {
         width300ths: Int = 2480,
         height300ths: Int = 3508,
         onStatus: ((String) -> Unit)? = null
-    ): Result<ByteArray> = withContext(Dispatchers.IO) {
+    ): Result<ByteArray> = scanPages(
+        endpoint = endpoint,
+        dpi = dpi,
+        colorMode = colorMode,
+        source = source,
+        format = format,
+        width300ths = width300ths,
+        height300ths = height300ths,
+        singlePageOnly = true,
+        onStatus = onStatus
+    ).map { it.first() }
+
+    suspend fun scanPages(
+        endpoint: EsclScannerEndpoint,
+        dpi: Int = 300,
+        colorMode: String = "RGB24",
+        source: String = "Platen",
+        format: String = "image/jpeg",
+        width300ths: Int = 2480,
+        height300ths: Int = 3508,
+        singlePageOnly: Boolean = !isFeederSource(source),
+        onStatus: ((String) -> Unit)? = null
+    ): Result<List<ByteArray>> = withContext(Dispatchers.IO) {
         val candidates = listOf(endpoint) + endpoint.fallbackEndpoints()
         var lastFailure: Throwable? = null
         for (target in candidates) {
-            val res = scanPageSingle(
+            val res = scanPagesSingle(
                 endpoint = target,
                 dpi = dpi,
                 colorMode = colorMode,
@@ -374,6 +399,7 @@ object EsclScannerClient {
                 format = format,
                 width300ths = width300ths,
                 height300ths = height300ths,
+                singlePageOnly = singlePageOnly,
                 onStatus = onStatus
             )
             if (res.isSuccess) return@withContext res
@@ -389,7 +415,7 @@ object EsclScannerClient {
         Result.failure(lastFailure ?: IllegalStateException("Failed to scan page"))
     }
 
-    private suspend fun scanPageSingle(
+    private suspend fun scanPagesSingle(
         endpoint: EsclScannerEndpoint,
         dpi: Int,
         colorMode: String,
@@ -397,8 +423,9 @@ object EsclScannerClient {
         format: String,
         width300ths: Int,
         height300ths: Int,
+        singlePageOnly: Boolean,
         onStatus: ((String) -> Unit)?
-    ): Result<ByteArray> {
+    ): Result<List<ByteArray>> {
         var jobUrl: String? = null
         try {
             onStatus?.invoke("Connecting to scanner and submitting job...")
@@ -427,34 +454,61 @@ object EsclScannerClient {
             val resolvedJobUrl = resolveJobUrl(scanJobsUrl, location, endpoint)
             jobUrl = resolvedJobUrl
 
-            onStatus?.invoke("Job accepted. Optical scan head is moving across the glass...")
-            val nextDocUrl = "${resolvedJobUrl.trimEnd('/')}/NextDocument"
-            var lastError: Throwable? = null
-            for (attempt in 1..NEXT_DOCUMENT_MAX_ATTEMPTS) {
-                try {
-                    if (attempt > 1) {
-                        onStatus?.invoke("Waiting for scanner optical pass (attempt $attempt of $NEXT_DOCUMENT_MAX_ATTEMPTS)...")
-                    }
-                    val docResult = executeHttp(
-                        urlString = nextDocUrl,
-                        method = "GET",
-                        useTls = endpoint.useTls,
-                        readTimeoutMs = 45_000,
-                        maxBytes = MAX_SCAN_BYTES
-                    )
-                    onStatus?.invoke("Received scanned image data (${docResult.body.size} bytes). Processing...")
-                    return Result.success(docResult.body)
-                } catch (httpErr: EsclHttpException) {
-                    lastError = httpErr
-                    if (httpErr.httpStatus == 503 && attempt < NEXT_DOCUMENT_MAX_ATTEMPTS) {
-                        onStatus?.invoke("Scanner busy / warming up (HTTP 503). Retrying in a moment...")
-                        delay(parseRetryAfterMs(httpErr.retryAfterHeader))
-                        continue
-                    }
-                    throw httpErr
+            onStatus?.invoke(
+                if (singlePageOnly) {
+                    "Job accepted. Optical scan head is moving across the glass..."
+                } else {
+                    "Job accepted. Feeding pages from document feeder..."
                 }
+            )
+            val nextDocUrl = "${resolvedJobUrl.trimEnd('/')}/NextDocument"
+            val pages = mutableListOf<ByteArray>()
+            while (true) {
+                var fetchedPage: ByteArray? = null
+                var lastError: Throwable? = null
+                var noMorePages = false
+                for (attempt in 1..NEXT_DOCUMENT_MAX_ATTEMPTS) {
+                    try {
+                        if (attempt > 1) {
+                            onStatus?.invoke("Waiting for scanner optical pass (attempt $attempt of $NEXT_DOCUMENT_MAX_ATTEMPTS)...")
+                        }
+                        val docResult = executeHttp(
+                            urlString = nextDocUrl,
+                            method = "GET",
+                            useTls = endpoint.useTls,
+                            readTimeoutMs = 45_000,
+                            maxBytes = MAX_SCAN_BYTES
+                        )
+                        fetchedPage = docResult.body
+                        break
+                    } catch (httpErr: EsclHttpException) {
+                        lastError = httpErr
+                        if (httpErr.httpStatus == 503 && attempt < NEXT_DOCUMENT_MAX_ATTEMPTS) {
+                            onStatus?.invoke("Scanner busy / warming up (HTTP 503). Retrying in a moment...")
+                            delay(parseRetryAfterMs(httpErr.retryAfterHeader))
+                            continue
+                        }
+                        if ((httpErr.httpStatus == 404 || httpErr.httpStatus == 410) && pages.isNotEmpty()) {
+                            noMorePages = true
+                            break
+                        }
+                        throw httpErr
+                    }
+                }
+                if (noMorePages) break
+                val pageBytes = fetchedPage ?: throw (lastError ?: IllegalStateException("Failed to fetch scanned document"))
+                if (pageBytes.isEmpty()) {
+                    if (pages.isNotEmpty()) break
+                    error("Scanner returned empty document")
+                }
+                pages.add(pageBytes)
+                if (singlePageOnly) {
+                    onStatus?.invoke("Received scanned image data (${pageBytes.size} bytes). Processing...")
+                    break
+                }
+                onStatus?.invoke("Received page ${pages.size} (${pageBytes.size} bytes). Checking for next sheet...")
             }
-            throw (lastError ?: IllegalStateException("Failed to fetch scanned document"))
+            return Result.success(pages)
         } catch (ce: CancellationException) {
             jobUrl?.let { cleanupScanJob(it, endpoint.useTls) }
             throw ce

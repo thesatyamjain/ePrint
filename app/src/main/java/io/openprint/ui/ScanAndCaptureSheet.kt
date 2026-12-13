@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.media.ExifInterface
 import android.net.Uri
 import androidx.compose.ui.geometry.Offset
+import io.openprint.engine.scan.DocumentScanProcessor
 import io.openprint.engine.scan.EsclCapabilities
 import io.openprint.engine.scan.EsclScannerEndpoint
 import java.io.File
@@ -25,7 +26,8 @@ data class CapturedScanPage(
     val sourceBitmap: Bitmap,
     val processedBitmap: Bitmap,
     val highContrast: Boolean = false,
-    val rotationDegrees: Int = 0
+    val rotationDegrees: Int = 0,
+    val cropCorners: List<Offset>? = null
 )
 
 internal object ScanCaptureHelpers {
@@ -167,6 +169,51 @@ internal object ScanCaptureHelpers {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         canvas.drawBitmap(source, matrix, paint)
         return out
+    }
+
+    fun isFeederSource(source: String): Boolean =
+        source.equals("Feeder", ignoreCase = true) || source.equals("ADF", ignoreCase = true)
+
+    fun nextRotationDegrees(current: Int): Int = ((current + 90) % 360 + 360) % 360
+
+    fun defaultCropCorners(): List<Offset> = listOf(
+        Offset(0.06f, 0.06f),
+        Offset(0.94f, 0.06f),
+        Offset(0.94f, 0.94f),
+        Offset(0.06f, 0.94f)
+    )
+
+    fun reprocessPage(page: CapturedScanPage): CapturedScanPage {
+        val cropped = page.cropCorners?.takeIf { it.size == 4 }?.let { corners ->
+            applyPerspectiveCrop(page.sourceBitmap, corners)
+        } ?: page.sourceBitmap
+        val enhanced = DocumentScanProcessor.enhanceDocumentBitmap(
+            source = cropped,
+            highContrastMono = page.highContrast,
+            rotationDegrees = page.rotationDegrees
+        )
+        return page.copy(processedBitmap = enhanced)
+    }
+
+    fun <T> movePageUp(pages: List<T>, index: Int): List<T> {
+        if (index <= 0 || index >= pages.size) return pages
+        val copy = pages.toMutableList()
+        val item = copy.removeAt(index)
+        copy.add(index - 1, item)
+        return copy
+    }
+
+    fun <T> movePageDown(pages: List<T>, index: Int): List<T> {
+        if (index < 0 || index >= pages.lastIndex) return pages
+        val copy = pages.toMutableList()
+        val item = copy.removeAt(index)
+        copy.add(index + 1, item)
+        return copy
+    }
+
+    fun <T> deletePageAt(pages: List<T>, index: Int): List<T> {
+        if (index !in pages.indices) return pages
+        return pages.toMutableList().apply { removeAt(index) }
     }
 }
 
