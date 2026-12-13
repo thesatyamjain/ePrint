@@ -157,6 +157,10 @@ class MdnsDiscovery(context: Context) {
                 activeListeners.remove(listener)
             }
         }
+        if (activeListeners.isEmpty()) {
+            close()
+            return@callbackFlow
+        }
 
         awaitClose {
             resolveQueue.close()

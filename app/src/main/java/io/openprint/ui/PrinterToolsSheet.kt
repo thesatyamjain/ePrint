@@ -269,7 +269,7 @@ fun PrinterToolsSheet(
                             )
                             TactileMaintenanceCard(
                                 title = "Head Alignment",
-                                subtitle = "Calibrate dot timing",
+                                subtitle = "Fix blurry text",
                                 badgeText = "Test Sheet",
                                 badgeTone = StudioBadgeTone.Neutral,
                                 isRunning = maintenanceRunning == MaintenanceAction.PRINTHEAD_ALIGNMENT,
@@ -326,7 +326,7 @@ fun PrinterToolsSheet(
                                 color = palette.inkPrimary
                             )
                             Text(
-                                text = "Labeled CMYK+K vials, page odometer, and SNMP hardware alerts.",
+                                text = "Ink/toner levels, page count, and hardware alerts (via network SNMP).",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.inkMuted
                             )
@@ -403,7 +403,7 @@ fun PrinterToolsSheet(
 
                 if (selectedPrinter?.isUsb == true) {
                     Text(
-                        text = "USB OTG printer selected; SNMP diagnostics and Web Console require a Wi-Fi or LAN printer.",
+                        text = "USB printer selected; network health checks and Web Console require a Wi-Fi or LAN printer.",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.inkMuted
                     )
@@ -513,7 +513,7 @@ fun PrinterToolsSheet(
                             color = palette.inkPrimary
                         )
                         Text(
-                            text = "Paste or scan the printer's Wi-Fi QR payload to join its direct network.",
+                            text = "Paste the printer's Wi-Fi QR payload (WIFI:T:...) to join its direct network.",
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.inkMuted
                         )
@@ -840,7 +840,7 @@ private fun InkSupplyGaugeHud(
                 )
                 val (statusLabel, statusTone) = when {
                     hasLowInk -> "Low Ink" to StudioBadgeTone.Alert
-                    supplies.isNotEmpty() -> "SNMP Printer-MIB" to StudioBadgeTone.Ready
+                    supplies.isNotEmpty() -> "Live Levels" to StudioBadgeTone.Ready
                     diagAttempted -> "Not Reported" to StudioBadgeTone.Neutral
                     hasSelectedPrinter -> "Tap Check Health" to StudioBadgeTone.Neutral
                     else -> "Standby" to StudioBadgeTone.Neutral

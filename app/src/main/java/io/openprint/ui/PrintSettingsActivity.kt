@@ -42,6 +42,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -108,6 +109,10 @@ class PrintSettingsActivity : ComponentActivity() {
         var escprFallback by remember { mutableStateOf(PrinterStore.isEscprFallbackEnabled(this@PrintSettingsActivity)) }
         var lastPrinterName by remember { mutableStateOf(PrinterStore.getLastSelectedPrinterName(this@PrintSettingsActivity)) }
         var lastPrinterHost by remember { mutableStateOf(PrinterStore.getLastSelectedPrinterHost(this@PrintSettingsActivity)) }
+        var showPreferredPrinterDialog by remember { mutableStateOf(false) }
+        val savedPrinters = remember(showPreferredPrinterDialog) {
+            PrinterStore.loadManualPrinters(this@PrintSettingsActivity)
+        }
         var defaultOptions by remember { mutableStateOf(PrinterStore.loadDefaultPrintOptions(this@PrintSettingsActivity)) }
         var autoCheckUpdates by remember { mutableStateOf(OtaUpdateManager.isAutoCheckEnabled(this@PrintSettingsActivity)) }
         var checkingUpdates by remember { mutableStateOf(false) }
@@ -191,12 +196,18 @@ class PrintSettingsActivity : ComponentActivity() {
                 sectionLabel = "Default Print Setup",
                 subtitle = "Applied automatically when preparing new print jobs."
             ) {
-                // Preferred Printer Row
+                // Preferred Printer Row (actionable: clear/unpin or pick a saved printer)
+                val hasPinnedPrinter = lastPrinterName != null || lastPrinterHost != null
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 52.dp)
+                        .clip(RoundedCornerShape(StudioPalette.ControlRadius))
                         .background(palette.matteWell, RoundedCornerShape(StudioPalette.ControlRadius))
+                        .bouncyClickable(role = Role.Button) {
+                            StudioHaptics.tick(haptic)
+                            showPreferredPrinterDialog = true
+                        }
                         .padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.md),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(StudioSpacing.md)
@@ -227,11 +238,29 @@ class PrintSettingsActivity : ComponentActivity() {
                             )
                         }
                     }
-                    StudioStatusBadge(
-                        text = if (lastPrinterName != null || lastPrinterHost != null) "Pinned" else "Auto",
-                        tone = if (lastPrinterName != null || lastPrinterHost != null) StudioBadgeTone.Accent else StudioBadgeTone.Neutral,
-                        leadingDot = false
-                    )
+                    if (hasPinnedPrinter) {
+                        TextButton(
+                            onClick = {
+                                StudioHaptics.tick(haptic)
+                                PrinterStore.setLastSelectedPrinter(this@PrintSettingsActivity, null, null, null)
+                                lastPrinterName = null
+                                lastPrinterHost = null
+                            }
+                        ) {
+                            Text(
+                                text = "Unpin",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.accentPress,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    } else {
+                        StudioStatusBadge(
+                            text = "Choose",
+                            tone = StudioBadgeTone.Neutral,
+                            leadingDot = false
+                        )
+                    }
                 }
 
                 HorizontalDivider(color = palette.hairline)
@@ -394,7 +423,7 @@ class PrintSettingsActivity : ComponentActivity() {
             ) {
                 SettingsNavigationRow(
                     title = "System Print Services",
-                    subtitle = "Ensure OpenPrint PrintService is toggled On in Android settings.",
+                    subtitle = "Ensure OpenPrint LAN Service is toggled On in Android settings.",
                     badgeIcon = { StudioIcons.ExternalLink(tint = palette.accentPress, size = 16.dp) },
                     onClick = {
                         runCatching { startActivity(Intent(Settings.ACTION_PRINT_SETTINGS)) }
@@ -575,6 +604,90 @@ class PrintSettingsActivity : ComponentActivity() {
                 release = availableUpdate!!,
                 showSkipAction = false,
                 onDismiss = { availableUpdate = null }
+            )
+        }
+
+        if (showPreferredPrinterDialog) {
+            AlertDialog(
+                onDismissRequest = { showPreferredPrinterDialog = false },
+                containerColor = palette.sheetSurface,
+                titleContentColor = palette.inkPrimary,
+                textContentColor = palette.inkMuted,
+                shape = RoundedCornerShape(StudioPalette.CardRadius),
+                modifier = Modifier.dialogEntrance(),
+                title = {
+                    Text(
+                        text = "Preferred Printer",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = palette.inkPrimary
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(
+                            onClick = {
+                                StudioHaptics.tick(haptic)
+                                PrinterStore.setLastSelectedPrinter(this@PrintSettingsActivity, null, null, null)
+                                lastPrinterName = null
+                                lastPrinterHost = null
+                                showPreferredPrinterDialog = false
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Auto-detect nearest printer",
+                                color = palette.inkPrimary,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        if (savedPrinters.isEmpty()) {
+                            Text(
+                                text = "No saved printers yet. Add one by IP or select a discovered printer on the main screen.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.inkMuted
+                            )
+                        } else {
+                            savedPrinters.forEach { saved ->
+                                TextButton(
+                                    onClick = {
+                                        StudioHaptics.tick(haptic)
+                                        PrinterStore.setLastSelectedPrinter(
+                                            this@PrintSettingsActivity,
+                                            saved.id,
+                                            saved.host,
+                                            saved.name
+                                        )
+                                        lastPrinterName = saved.name
+                                        lastPrinterHost = saved.host
+                                        showPreferredPrinterDialog = false
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "${saved.name} (${saved.host})",
+                                        color = palette.inkPrimary,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showPreferredPrinterDialog = false
+                            startActivity(Intent(this@PrintSettingsActivity, AddPrintersActivity::class.java))
+                        }
+                    ) {
+                        Text("Add Printer", color = palette.accentPress, fontWeight = FontWeight.SemiBold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showPreferredPrinterDialog = false }) {
+                        Text("Close", color = palette.inkMuted)
+                    }
+                }
             )
         }
 

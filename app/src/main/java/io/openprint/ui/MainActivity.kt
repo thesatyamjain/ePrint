@@ -1,11 +1,17 @@
 ﻿package io.openprint.ui
 
+import android.Manifest
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.provider.Settings
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -38,10 +44,12 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -120,6 +128,7 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -132,9 +141,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -163,6 +174,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.IntentCompat
 import io.openprint.engine.PrintCoordinator
+import io.openprint.engine.bt.BluetoothEscposTransport
 import io.openprint.engine.discovery.MdnsDiscovery
 import io.openprint.engine.discovery.PrinterDiscoveryCoordinator
 import io.openprint.engine.discovery.PrinterStore
@@ -224,6 +236,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -391,6 +404,12 @@ class MainActivity : ComponentActivity() {
         }
         var scanSeed by remember { mutableIntStateOf(0) }
         var isScanning by remember { mutableStateOf(true) }
+        var bluetoothPermissionDenied by rememberSaveable { mutableStateOf(false) }
+        var bluetoothPermissionTick by remember { mutableIntStateOf(0) }
+        var pendingBluetoothPrintAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+        val hasBluetoothPermission = remember(bluetoothPermissionTick, resumeTrigger) {
+            hasBluetoothPermissions(this@MainActivity)
+        }
         var printers by remember { mutableStateOf<List<DiscoveredPrinter>>(emptyList()) }
         var selectedPrinterId by rememberSaveable {
             mutableStateOf<String?>(PrinterStore.getLastSelectedPrinterId(this@MainActivity))
@@ -702,14 +721,26 @@ class MainActivity : ComponentActivity() {
                     selectedPrinterHost = match?.host
                 }
             }
-            PrinterDiscoveryCoordinator.scanAll(this@MainActivity).collect { list ->
-                printers = list
+            val timeoutJob = launch {
+                delay(PrinterDiscoveryCoordinator.DISCOVERY_WINDOW_MS)
                 isScanning = false
-                val current = list.firstOrNull { it.id == selectedPrinterId }
-                    ?: selectedPrinterHost?.let { h -> list.firstOrNull { it.host == h } }
-                    ?: list.firstOrNull()
-                selectedPrinterId = current?.id
-                selectedPrinterHost = current?.host
+            }
+            try {
+                PrinterDiscoveryCoordinator.scanAll(this@MainActivity).collect { list ->
+                    printers = list
+                    if (list.isNotEmpty()) {
+                        timeoutJob.cancel()
+                        isScanning = false
+                    }
+                    val current = list.firstOrNull { it.id == selectedPrinterId }
+                        ?: selectedPrinterHost?.let { h -> list.firstOrNull { it.host == h } }
+                        ?: list.firstOrNull()
+                    selectedPrinterId = current?.id
+                    selectedPrinterHost = current?.host
+                }
+            } finally {
+                timeoutJob.cancel()
+                isScanning = false
             }
         }
 
@@ -816,6 +847,75 @@ class MainActivity : ComponentActivity() {
             if (uri != null) onPickUri(uri)
         }
 
+        val bluetoothPermissionLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestMultiplePermissions()
+        ) { _ ->
+            bluetoothPermissionTick++
+            if (BluetoothEscposTransport.hasConnectPermission(this@MainActivity)) {
+                bluetoothPermissionDenied = false
+                scanSeed++
+                pendingBluetoothPrintAction?.invoke()
+            } else {
+                bluetoothPermissionDenied = true
+            }
+            pendingBluetoothPrintAction = null
+        }
+
+        fun requestBluetoothPermissionsIfNeeded(onGranted: (() -> Unit)? = null): Boolean {
+            if (hasBluetoothPermissions(this@MainActivity)) {
+                onGranted?.invoke()
+                return true
+            }
+            pendingBluetoothPrintAction = onGranted
+            val perms = requiredBluetoothPermissions()
+            if (perms.isNotEmpty()) {
+                bluetoothPermissionLauncher.launch(perms)
+            }
+            return false
+        }
+
+        fun openAppSettings() {
+            runCatching {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", packageName, null)
+                    )
+                )
+            }.onFailure {
+                runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+            }
+        }
+
+        fun requestPrintDocument(
+            target: DiscoveredPrinter,
+            info: PageRenderer.DocumentInfo,
+            jobOptions: PrintJobOptions,
+            backBitmap: Bitmap?
+        ) {
+            if (target.isBluetooth && !BluetoothEscposTransport.hasConnectPermission(this@MainActivity)) {
+                requestBluetoothPermissionsIfNeeded {
+                    enqueueDocumentJob(target, info, jobOptions, backBitmap)
+                }
+                return
+            }
+            enqueueDocumentJob(target, info, jobOptions, backBitmap)
+        }
+
+        val pickIdBackLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.GetContent()
+        ) { uri ->
+            if (uri == null) return@rememberLauncherForActivityResult
+            scope.launch {
+                val bmp = withContext(Dispatchers.IO) {
+                    decodeSampledOrientedUri(this@MainActivity, uri, maxEdgePx = 2200)
+                }
+                if (bmp != null) {
+                    secondaryIdBackBitmap = bmp
+                }
+            }
+        }
+
         val selectedPrinter = printers.firstOrNull { it.id == selectedPrinterId } ?: printers.firstOrNull()
         LaunchedEffect(selectedPrinter?.id, selectedPrinter?.host, selectedPrinter?.name) {
             val p = selectedPrinter
@@ -898,7 +998,7 @@ class MainActivity : ComponentActivity() {
                             val info = docInfo ?: return@PressActionBar
                             val clampedOptions = clampOptionsToCapabilities(options, target.capabilities)
                             options = clampedOptions
-                            enqueueDocumentJob(target, info, clampedOptions, secondaryIdBackBitmap)
+                            requestPrintDocument(target, info, clampedOptions, secondaryIdBackBitmap)
                         },
                         onCancel = { cancelActiveJob() },
                         onRetry = {
@@ -1021,7 +1121,7 @@ class MainActivity : ComponentActivity() {
                                 val info = docInfo ?: return@PrintStageAndSheet
                                 val clampedOptions = clampOptionsToCapabilities(options, target.capabilities)
                                 options = clampedOptions
-                                enqueueDocumentJob(target, info, clampedOptions, secondaryIdBackBitmap)
+                                requestPrintDocument(target, info, clampedOptions, secondaryIdBackBitmap)
                             },
                             onTogglePrinterList = { showPrinterSheet = !showPrinterSheet },
                             onSelectPrinter = { printer ->
@@ -1037,7 +1137,16 @@ class MainActivity : ComponentActivity() {
                             onAddManualPrinter = {
                                 startActivity(Intent(this@MainActivity, AddPrintersActivity::class.java))
                             },
-                            onRefreshPrinters = { scanSeed++ },
+                            onRefreshPrinters = {
+                                if (!hasBluetoothPermission && !bluetoothPermissionDenied) {
+                                    requestBluetoothPermissionsIfNeeded()
+                                }
+                                scanSeed++
+                            },
+                            showBluetoothPermissionBanner = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !hasBluetoothPermission,
+                            bluetoothPermissionDenied = bluetoothPermissionDenied,
+                            onRequestBluetoothPermission = { requestBluetoothPermissionsIfNeeded() },
+                            onOpenAppSettings = { openAppSettings() },
                             onScanPagesChange = { scanPages = it },
                             onOpenScannedUri = { uri -> onPickUri(uri) },
                             onToggleDuplex = { enabled ->
@@ -1047,6 +1156,8 @@ class MainActivity : ComponentActivity() {
                             },
                             onPickAnyFile = { pickAnyFileLauncher.launch("*/*") },
                             onPickPhoto = { pickPhotoLauncher.launch("image/*") },
+                            onPickIdBack = { pickIdBackLauncher.launch("image/*") },
+                            onClearIdBack = { secondaryIdBackBitmap = null },
                             onOpenWebDialog = { showWebDialog = true },
                             onToggleFullOptions = {
                                 showFullOptions = !showFullOptions
@@ -1111,6 +1222,9 @@ class MainActivity : ComponentActivity() {
                                     }
                                     previewPageIndex = clampPageIndex(target, outputPageCount)
                                 }
+                            },
+                            onSelectPage = { idx ->
+                                previewPageIndex = clampPageIndex(idx, outputPageCount)
                             }
                         )
 
@@ -1400,11 +1514,17 @@ class MainActivity : ComponentActivity() {
         onInspectPrinter: () -> Unit,
         onAddManualPrinter: () -> Unit,
         onRefreshPrinters: () -> Unit,
+        showBluetoothPermissionBanner: Boolean = false,
+        bluetoothPermissionDenied: Boolean = false,
+        onRequestBluetoothPermission: () -> Unit = {},
+        onOpenAppSettings: () -> Unit = {},
         onScanPagesChange: (List<CapturedScanPage>) -> Unit,
         onOpenScannedUri: (Uri) -> Unit,
         onToggleDuplex: (Boolean) -> Unit,
         onPickAnyFile: () -> Unit,
         onPickPhoto: () -> Unit,
+        onPickIdBack: () -> Unit,
+        onClearIdBack: () -> Unit,
         onOpenWebDialog: () -> Unit,
         onToggleFullOptions: () -> Unit,
         onToggleSheetCollapsed: () -> Unit,
@@ -1414,7 +1534,8 @@ class MainActivity : ComponentActivity() {
         onClearDocument: () -> Unit,
         onPrevPage: () -> Unit,
         onNextPage: () -> Unit,
-        onFlipSide: () -> Unit
+        onFlipSide: () -> Unit,
+        onSelectPage: (Int) -> Unit
     ) {
         val c = StudioPalette.current
         val isReduced = isReducedMotion()
@@ -1456,6 +1577,10 @@ class MainActivity : ComponentActivity() {
             if (!isScannerMode) return@LaunchedEffect
             isDiscoveringScanners = true
             discoveredScanners = emptyList()
+            val timeoutJob = launch {
+                delay(PrinterDiscoveryCoordinator.DISCOVERY_WINDOW_MS)
+                isDiscoveringScanners = false
+            }
             try {
                 MdnsDiscovery(context).discoverScanners().collect { endpoint ->
                     val updated = ScanCaptureHelpers.mergeScannerEndpoints(discoveredScanners, listOf(endpoint))
@@ -1465,11 +1590,15 @@ class MainActivity : ComponentActivity() {
                     if (selectedScannerId == null) {
                         selectedScannerId = updated.firstOrNull()?.id ?: endpoint.id
                     }
+                    timeoutJob.cancel()
                     isDiscoveringScanners = false
                 }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Throwable) {
+                isDiscoveringScanners = false
+            } finally {
+                timeoutJob.cancel()
                 isDiscoveringScanners = false
             }
         }
@@ -1520,6 +1649,71 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+
+        var pendingCameraPhotoPath by rememberSaveable { mutableStateOf<String?>(null) }
+        val takePhotoLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.TakePicture()
+        ) { success ->
+            val path = pendingCameraPhotoPath
+            pendingCameraPhotoPath = null
+            if (path == null) return@rememberLauncherForActivityResult
+            val file = File(path)
+            scope.launch {
+                val bmp = withContext(Dispatchers.IO) {
+                    try {
+                        if (success) decodeSampledOrientedFile(file, maxEdgePx = 2200) else null
+                    } finally {
+                        file.delete()
+                    }
+                }
+                if (bmp != null) {
+                    val nextNum = scanPages.size + 1
+                    val page = CapturedScanPage(
+                        id = ScanCaptureHelpers.nextId(),
+                        label = "Camera Page $nextNum",
+                        sourceBitmap = bmp,
+                        processedBitmap = bmp
+                    )
+                    onScanPagesChange(scanPages + page)
+                    scanStatusMessage = "Added Camera Page $nextNum"
+                    scanStatusIsError = false
+                } else if (success) {
+                    scanStatusMessage = "Could not decode captured photo"
+                    scanStatusIsError = true
+                }
+            }
+        }
+
+        fun launchCameraCapture() {
+            val captureResult = runCatching {
+                val captureDir = File(context.cacheDir, "camera_captures").apply { mkdirs() }
+                val photoFile = File.createTempFile("capture_", ".jpg", captureDir)
+                val uri = FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    photoFile
+                )
+                pendingCameraPhotoPath = photoFile.absolutePath
+                photoFile to uri
+            }
+            captureResult.onSuccess { (photoFile, uri) ->
+                runCatching {
+                    takePhotoLauncher.launch(uri)
+                }.onFailure { err ->
+                    pendingCameraPhotoPath = null
+                    photoFile.delete()
+                    scanStatusMessage = err.message ?: "No camera app available"
+                    scanStatusIsError = true
+                }
+            }.onFailure { err ->
+                pendingCameraPhotoPath = null
+                scanStatusMessage = err.message ?: "Could not prepare camera capture"
+                scanStatusIsError = true
+            }
+        }
+
+        var showClearScanConfirm by remember { mutableStateOf(false) }
+        var cropTargetPageId by remember { mutableStateOf<Long?>(null) }
 
         var pendingScanImageIsPng by remember { mutableStateOf(false) }
         fun shareScanPages(format: String) {
@@ -1708,13 +1902,27 @@ class MainActivity : ComponentActivity() {
         var restingSheetHeightPx by remember { mutableIntStateOf(0) }
         val docVerticalListState = key(docInfo?.stagedFile?.absolutePath) { rememberLazyListState() }
         val scanVerticalListState = rememberLazyListState()
-        val stageAlpha by animateFloatAsState(
-            targetValue = if (optionsExpanded) 0f else 1f,
-            animationSpec = if (isReduced) snap() else tween(StudioMotion.QuickDurationMs),
-            label = "stage-alpha"
-        )
+        LaunchedEffect(docVerticalListState, isScannerMode, outputPageCount) {
+            if (!isScannerMode && outputPageCount > 0) {
+                snapshotFlow { docVerticalListState.isScrollInProgress to docVerticalListState.firstVisibleItemIndex }
+                    .collect { (inProgress, firstIdx) ->
+                        if (!inProgress) {
+                            onSelectPage(firstIdx)
+                        }
+                    }
+            }
+        }
+        LaunchedEffect(pageIndex, outputPageCount, isScannerMode) {
+            if (!isScannerMode && outputPageCount > 0) {
+                val target = clampPageIndex(pageIndex, outputPageCount)
+                if (docVerticalListState.firstVisibleItemIndex != target) {
+                    docVerticalListState.animateScrollToItem(target)
+                }
+            }
+        }
+        val stageAlpha = 1f
         val stageScale by animateFloatAsState(
-            targetValue = if (optionsExpanded) 0.96f else 1f,
+            targetValue = 1f,
             animationSpec = if (isReduced) snap() else tween(StudioMotion.StandardDurationMs, easing = StudioMotion.EaseOutExpo),
             label = "stage-scale"
         )
@@ -1725,7 +1933,210 @@ class MainActivity : ComponentActivity() {
                 .fillMaxSize()
                 .onSizeChanged { containerHeightPx = it.height }
         ) {
-            val maxSheetHeight = if (containerHeightPx > 0) with(density) { containerHeightPx.toDp() } else Dp.Unspecified
+            if (showClearScanConfirm && scanPages.isNotEmpty()) {
+                AlertDialog(
+                    onDismissRequest = { showClearScanConfirm = false },
+                    containerColor = c.sheetSurface,
+                    titleContentColor = c.inkPrimary,
+                    textContentColor = c.inkMuted,
+                    title = { Text("Clear Scanned Pages?") },
+                    text = {
+                        Text(
+                            "Remove all ${scanPages.size} scanned page${if (scanPages.size == 1) "" else "s"}? This cannot be undone."
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                showClearScanConfirm = false
+                                onScanPagesChange(emptyList())
+                                scanStatusMessage = null
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = scanAccent,
+                                contentColor = c.scanOnAccent
+                            )
+                        ) {
+                            Text("Clear All")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showClearScanConfirm = false }) {
+                            Text("Cancel", color = c.inkPrimary)
+                        }
+                    }
+                )
+            }
+
+            val cropTargetPage = cropTargetPageId?.let { id -> scanPages.firstOrNull { it.id == id } }
+            if (cropTargetPage != null) {
+                var corners by remember(cropTargetPage.id) {
+                    mutableStateOf(cropTargetPage.cropCorners ?: ScanCaptureHelpers.defaultCropCorners())
+                }
+                var activeCornerIndex by remember(cropTargetPage.id) { mutableIntStateOf(-1) }
+                Dialog(
+                    onDismissRequest = { cropTargetPageId = null },
+                    properties = DialogProperties(usePlatformDefaultWidth = false)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(StudioPalette.SheetRadius),
+                        color = c.sheetSurface,
+                        border = BorderStroke(1.dp, c.hairline),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = StudioSpacing.lg, vertical = StudioSpacing.xl)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(StudioSpacing.lg),
+                            verticalArrangement = Arrangement.spacedBy(StudioSpacing.md)
+                        ) {
+                            Text(
+                                text = "Perspective Crop",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = c.inkPrimary
+                            )
+                            Text(
+                                text = "Drag the four corners to align the page edges.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = c.inkMuted
+                            )
+                            val bmpAspect = (cropTargetPage.sourceBitmap.width.toFloat() /
+                                cropTargetPage.sourceBitmap.height.coerceAtLeast(1).toFloat())
+                                .coerceIn(0.45f, 2.2f)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 420.dp)
+                                    .aspectRatio(bmpAspect, matchHeightConstraintsFirst = true)
+                                    .align(Alignment.CenterHorizontally)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .border(1.dp, c.hairline, RoundedCornerShape(4.dp))
+                            ) {
+                                Image(
+                                    bitmap = cropTargetPage.sourceBitmap.asImageBitmap(),
+                                    contentDescription = cropTargetPage.label,
+                                    contentScale = ContentScale.FillBounds,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Canvas(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .pointerInput(cropTargetPage.id) {
+                                            detectDragGestures(
+                                                onDragStart = { start ->
+                                                    val w = size.width.toFloat().coerceAtLeast(1f)
+                                                    val h = size.height.toFloat().coerceAtLeast(1f)
+                                                    val nx = (start.x / w).coerceIn(0f, 1f)
+                                                    val ny = (start.y / h).coerceIn(0f, 1f)
+                                                    var bestIdx = 0
+                                                    var bestDist = Float.MAX_VALUE
+                                                    corners.forEachIndexed { idx, pt ->
+                                                        val dx = pt.x - nx
+                                                        val dy = pt.y - ny
+                                                        val d = dx * dx + dy * dy
+                                                        if (d < bestDist) {
+                                                            bestDist = d
+                                                            bestIdx = idx
+                                                        }
+                                                    }
+                                                    activeCornerIndex = bestIdx
+                                                },
+                                                onDragEnd = { activeCornerIndex = -1 },
+                                                onDragCancel = { activeCornerIndex = -1 },
+                                                onDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    val idx = activeCornerIndex
+                                                    if (idx in 0..3) {
+                                                        val w = size.width.toFloat().coerceAtLeast(1f)
+                                                        val h = size.height.toFloat().coerceAtLeast(1f)
+                                                        val cur = corners[idx]
+                                                        val next = Offset(
+                                                            x = (cur.x + dragAmount.x / w).coerceIn(0f, 1f),
+                                                            y = (cur.y + dragAmount.y / h).coerceIn(0f, 1f)
+                                                        )
+                                                        corners = corners.toMutableList().also { it[idx] = next }
+                                                    }
+                                                }
+                                            )
+                                        }
+                                ) {
+                                    val w = size.width
+                                    val h = size.height
+                                    val pts = corners.map { Offset(it.x * w, it.y * h) }
+                                    val path = Path().apply {
+                                        moveTo(pts[0].x, pts[0].y)
+                                        lineTo(pts[1].x, pts[1].y)
+                                        lineTo(pts[2].x, pts[2].y)
+                                        lineTo(pts[3].x, pts[3].y)
+                                        close()
+                                    }
+                                    drawPath(path = path, color = scanAccent, style = Stroke(width = 3.dp.toPx()))
+                                    pts.forEach { pt ->
+                                        drawCircle(color = Color.White, radius = 11.dp.toPx(), center = pt)
+                                        drawCircle(color = scanAccent, radius = 8.dp.toPx(), center = pt)
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        val targetId = cropTargetPage.id
+                                        val targetSnapshot = cropTargetPage
+                                        cropTargetPageId = null
+                                        scope.launch {
+                                            val updated = withContext(Dispatchers.Default) {
+                                                ScanCaptureHelpers.reprocessPage(targetSnapshot.copy(cropCorners = null))
+                                            }
+                                            onScanPagesChange(scanPages.map { if (it.id == targetId) updated else it })
+                                        }
+                                    }
+                                ) {
+                                    Text("Reset", color = c.inkMuted)
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(onClick = { cropTargetPageId = null }) {
+                                        Text("Cancel", color = c.inkPrimary)
+                                    }
+                                    Button(
+                                        onClick = {
+                                            val targetId = cropTargetPage.id
+                                            val targetSnapshot = cropTargetPage
+                                            val chosenCorners = corners
+                                            cropTargetPageId = null
+                                            scope.launch {
+                                                val updated = withContext(Dispatchers.Default) {
+                                                    ScanCaptureHelpers.reprocessPage(
+                                                        targetSnapshot.copy(cropCorners = chosenCorners)
+                                                    )
+                                                }
+                                                onScanPagesChange(scanPages.map { if (it.id == targetId) updated else it })
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = scanAccent,
+                                            contentColor = c.scanOnAccent
+                                        )
+                                    ) {
+                                        Text("Apply")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            val maxSheetHeight = if (containerHeightPx > 0) {
+                val fraction = if (optionsExpanded) 0.62f else 1f
+                with(density) { (containerHeightPx * fraction).toDp() }
+            } else {
+                Dp.Unspecified
+            }
             val restingSheetHeightDp = with(density) { restingSheetHeightPx.toDp() }
 
             // 1. Floating Document Stage (stationary size; GPU-only fade & scale when options expand)
@@ -1801,8 +2212,9 @@ class MainActivity : ComponentActivity() {
                                         role = Role.Button,
                                         onClick = {
                                             if (isScannerMode) {
-                                                onScanPagesChange(emptyList())
-                                                scanStatusMessage = null
+                                                if (scanPages.isNotEmpty()) {
+                                                    showClearScanConfirm = true
+                                                }
                                             } else {
                                                 onClearDocument()
                                             }
@@ -1872,12 +2284,159 @@ class MainActivity : ComponentActivity() {
                                         modifier = stagePreviewModifier
                                     ) { idx ->
                                         val page = scanPages[idx]
-                                        Image(
-                                            bitmap = page.processedBitmap.asImageBitmap(),
-                                            contentDescription = page.label,
-                                            contentScale = ContentScale.Fit,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
+                                        Box(modifier = Modifier.fillMaxSize()) {
+                                            Image(
+                                                bitmap = page.processedBitmap.asImageBitmap(),
+                                                contentDescription = page.label,
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = c.sheetSurface.copy(alpha = 0.92f),
+                                                border = BorderStroke(1.dp, c.hairline),
+                                                shadowElevation = if (c.isDark) 0.dp else 2.dp,
+                                                modifier = Modifier
+                                                    .align(Alignment.TopCenter)
+                                                    .padding(8.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .horizontalScroll(rememberScrollState())
+                                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    Surface(
+                                                        shape = CircleShape,
+                                                        color = if (page.cropCorners != null) scanAccentSoft else Color.Transparent,
+                                                        modifier = Modifier
+                                                            .size(32.dp)
+                                                            .clip(CircleShape)
+                                                            .semantics { contentDescription = "Crop page ${idx + 1}" }
+                                                            .bouncyClickable(targetScale = 0.9f, role = Role.Button) {
+                                                                cropTargetPageId = page.id
+                                                            }
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            StudioIcons.Crop(
+                                                                tint = if (page.cropCorners != null) scanAccentInk else c.inkPrimary,
+                                                                size = 15.dp
+                                                            )
+                                                        }
+                                                    }
+                                                    Surface(
+                                                        shape = CircleShape,
+                                                        color = if (page.rotationDegrees != 0) scanAccentSoft else Color.Transparent,
+                                                        modifier = Modifier
+                                                            .size(32.dp)
+                                                            .clip(CircleShape)
+                                                            .semantics { contentDescription = "Rotate page ${idx + 1}" }
+                                                            .bouncyClickable(targetScale = 0.9f, role = Role.Button) {
+                                                                val targetId = page.id
+                                                                scope.launch {
+                                                                    val updated = withContext(Dispatchers.Default) {
+                                                                        ScanCaptureHelpers.reprocessPage(
+                                                                            page.copy(
+                                                                                rotationDegrees = ScanCaptureHelpers.nextRotationDegrees(page.rotationDegrees)
+                                                                            )
+                                                                        )
+                                                                    }
+                                                                    onScanPagesChange(scanPages.map { if (it.id == targetId) updated else it })
+                                                                }
+                                                            }
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            StudioIcons.Rotate(
+                                                                tint = if (page.rotationDegrees != 0) scanAccentInk else c.inkPrimary,
+                                                                size = 15.dp
+                                                            )
+                                                        }
+                                                    }
+                                                    Surface(
+                                                        shape = CircleShape,
+                                                        color = if (page.highContrast) scanAccentSoft else Color.Transparent,
+                                                        border = if (page.highContrast) BorderStroke(1.dp, scanAccent.copy(alpha = 0.45f)) else null,
+                                                        modifier = Modifier
+                                                            .height(32.dp)
+                                                            .clip(CircleShape)
+                                                            .semantics { contentDescription = "Toggle high contrast B&W for page ${idx + 1}" }
+                                                            .bouncyClickable(targetScale = 0.9f, role = Role.Button) {
+                                                                val targetId = page.id
+                                                                scope.launch {
+                                                                    val updated = withContext(Dispatchers.Default) {
+                                                                        ScanCaptureHelpers.reprocessPage(
+                                                                            page.copy(highContrast = !page.highContrast)
+                                                                        )
+                                                                    }
+                                                                    onScanPagesChange(scanPages.map { if (it.id == targetId) updated else it })
+                                                                }
+                                                            }
+                                                    ) {
+                                                        Box(
+                                                            contentAlignment = Alignment.Center,
+                                                            modifier = Modifier.padding(horizontal = 8.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = "B&W",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                fontWeight = if (page.highContrast) FontWeight.SemiBold else FontWeight.Medium,
+                                                                color = if (page.highContrast) scanAccentInk else c.inkPrimary
+                                                            )
+                                                        }
+                                                    }
+                                                    if (idx > 0) {
+                                                        Surface(
+                                                            shape = CircleShape,
+                                                            color = Color.Transparent,
+                                                            modifier = Modifier
+                                                                .size(32.dp)
+                                                                .clip(CircleShape)
+                                                                .semantics { contentDescription = "Move page ${idx + 1} up" }
+                                                                .bouncyClickable(targetScale = 0.9f, role = Role.Button) {
+                                                                    onScanPagesChange(ScanCaptureHelpers.movePageUp(scanPages, idx))
+                                                                }
+                                                        ) {
+                                                            Box(contentAlignment = Alignment.Center) {
+                                                                StudioIcons.ArrowVertical(tint = c.inkPrimary, pointUp = true, size = 14.dp)
+                                                            }
+                                                        }
+                                                    }
+                                                    if (idx < scanPages.lastIndex) {
+                                                        Surface(
+                                                            shape = CircleShape,
+                                                            color = Color.Transparent,
+                                                            modifier = Modifier
+                                                                .size(32.dp)
+                                                                .clip(CircleShape)
+                                                                .semantics { contentDescription = "Move page ${idx + 1} down" }
+                                                                .bouncyClickable(targetScale = 0.9f, role = Role.Button) {
+                                                                    onScanPagesChange(ScanCaptureHelpers.movePageDown(scanPages, idx))
+                                                                }
+                                                        ) {
+                                                            Box(contentAlignment = Alignment.Center) {
+                                                                StudioIcons.ArrowVertical(tint = c.inkPrimary, pointUp = false, size = 14.dp)
+                                                            }
+                                                        }
+                                                    }
+                                                    Surface(
+                                                        shape = CircleShape,
+                                                        color = Color.Transparent,
+                                                        modifier = Modifier
+                                                            .size(32.dp)
+                                                            .clip(CircleShape)
+                                                            .semantics { contentDescription = "Delete page ${idx + 1}" }
+                                                            .bouncyClickable(targetScale = 0.9f, role = Role.Button) {
+                                                                onScanPagesChange(ScanCaptureHelpers.deletePageAt(scanPages, idx))
+                                                            }
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            StudioIcons.Trash(tint = c.inkMuted, size = 15.dp)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                                 else -> {
@@ -1909,17 +2468,22 @@ class MainActivity : ComponentActivity() {
                                                         StudioIcons.Scanner(tint = scanAccent, size = 24.dp)
                                                     }
                                                 }
+                                                val isFeeder = ScanCaptureHelpers.isFeederSource(selectedScanSource)
                                                 Text(
-                                                    text = if (selectedScanner != null) "Flatbed Ready" else "Waiting for Scanner",
+                                                    text = when {
+                                                        selectedScanner == null -> "Waiting for Scanner"
+                                                        isFeeder -> "Document Feeder Ready"
+                                                        else -> "Flatbed Ready"
+                                                    },
                                                     style = MaterialTheme.typography.titleSmall,
                                                     fontWeight = FontWeight.SemiBold,
                                                     color = c.inkPrimary
                                                 )
                                                 Text(
-                                                    text = if (selectedScanner != null) {
-                                                        "Place page on ${selectedScanner.name}"
-                                                    } else {
-                                                        "Searching eSCL scanners or import a photo"
+                                                    text = when {
+                                                        selectedScanner == null -> "Searching eSCL scanners or import a photo"
+                                                        isFeeder -> "Load pages into ${selectedScanner.name} feeder"
+                                                        else -> "Place page on ${selectedScanner.name}"
                                                     },
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = c.inkMuted,
@@ -1927,32 +2491,65 @@ class MainActivity : ComponentActivity() {
                                                 )
                                             }
                                         }
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = c.sheetSurface,
-                                            border = BorderStroke(1.dp, c.hairline),
-                                            shadowElevation = if (c.isDark) 0.dp else 2.dp,
-                                            modifier = Modifier
-                                                .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
-                                                .clip(CircleShape)
-                                                .bouncyClickable(targetScale = 0.95f, role = Role.Button) {
-                                                    importScanImageLauncher.launch("image/*")
-                                                }
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Row(
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = c.sheetSurface,
+                                                border = BorderStroke(1.dp, c.hairline),
+                                                shadowElevation = if (c.isDark) 0.dp else 2.dp,
                                                 modifier = Modifier
                                                     .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
-                                                    .padding(horizontal = StudioSpacing.lg, vertical = StudioSpacing.sm),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    .clip(CircleShape)
+                                                    .bouncyClickable(targetScale = 0.95f, role = Role.Button) {
+                                                        launchCameraCapture()
+                                                    }
                                             ) {
-                                                StudioIcons.PhotoFrame(tint = scanAccent, size = 15.dp)
-                                                Text(
-                                                    text = "Import Photo",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = FontWeight.Medium,
-                                                    color = c.inkPrimary
-                                                )
+                                                Row(
+                                                    modifier = Modifier
+                                                        .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                                        .padding(horizontal = StudioSpacing.lg, vertical = StudioSpacing.sm),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    StudioIcons.Camera(tint = scanAccent, size = 15.dp)
+                                                    Text(
+                                                        text = "Take Photo",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = c.inkPrimary
+                                                    )
+                                                }
+                                            }
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = c.sheetSurface,
+                                                border = BorderStroke(1.dp, c.hairline),
+                                                shadowElevation = if (c.isDark) 0.dp else 2.dp,
+                                                modifier = Modifier
+                                                    .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                                    .clip(CircleShape)
+                                                    .bouncyClickable(targetScale = 0.95f, role = Role.Button) {
+                                                        importScanImageLauncher.launch("image/*")
+                                                    }
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                                        .padding(horizontal = StudioSpacing.lg, vertical = StudioSpacing.sm),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    StudioIcons.PhotoFrame(tint = scanAccent, size = 15.dp)
+                                                    Text(
+                                                        text = "Import Photo",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = c.inkPrimary
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -2139,11 +2736,137 @@ class MainActivity : ComponentActivity() {
                         }
                         }
 
-                        val showPreviewPill = !isSheetCollapsed && previewStageHeight >= 180.dp && (
-                            (!isScannerMode && docInfo != null) ||
-                                (isScannerMode && scanPages.isNotEmpty())
+                        val showScanPreviewPill = isScannerMode && !isSheetCollapsed && previewStageHeight >= 180.dp && scanPages.isNotEmpty()
+                        val showDocControlsPill = !isScannerMode && docInfo != null && !isPrinting && previewStageHeight >= 120.dp
+                        if (showDocControlsPill) {
+                            val activePageIdx = clampPageIndex(
+                                docVerticalListState.firstVisibleItemIndex,
+                                outputPageCount
                             )
-                        if (showPreviewPill) {
+                            val canFlip = canFlipDuplexSheet(
+                                pageIndex = activePageIdx,
+                                pageCount = outputPageCount,
+                                isDuplex = options.duplexMode != DuplexMode.SIMPLEX
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = c.sheetSurface.copy(alpha = 0.94f),
+                                border = BorderStroke(0.75.dp, c.hairline.copy(alpha = 0.65f)),
+                                shadowElevation = if (c.isDark) 0.dp else 4.dp,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 36.dp)
+                                            .clip(CircleShape)
+                                            .semantics { contentDescription = "Rotate 90 degrees" }
+                                            .bouncyClickable(targetScale = 0.94f, role = Role.Button, onClick = onRotate)
+                                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        StudioIcons.Rotate(tint = c.inkPrimary, size = 16.dp)
+                                        if (options.rotationDegrees % 360 != 0) {
+                                            Text(
+                                                text = "${options.rotationDegrees}°",
+                                                style = MaterialTheme.typography.labelSmall.tabular(),
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = c.accentPressInk
+                                            )
+                                        }
+                                    }
+
+                                    if (outputPageCount > 1) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(CircleShape)
+                                                .semantics { contentDescription = "Previous page" }
+                                                .bouncyClickable(
+                                                    targetScale = 0.92f,
+                                                    enabled = activePageIdx > 0,
+                                                    role = Role.Button,
+                                                    onClick = onPrevPage
+                                                )
+                                        ) {
+                                            StudioIcons.Chevron(
+                                                tint = if (activePageIdx > 0) c.inkPrimary else c.inkSubtle,
+                                                pointRight = false,
+                                                size = 14.dp
+                                            )
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 36.dp)
+                                            .clip(CircleShape)
+                                            .bouncyClickable(
+                                                targetScale = 0.95f,
+                                                role = Role.Button,
+                                                onClick = onToggleSheetCollapsed
+                                            )
+                                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        StudioIcons.Eye(tint = c.inkMuted, size = 15.dp)
+                                        Text(
+                                            text = if (outputPageCount > 1) "${activePageIdx + 1}/$outputPageCount" else "Preview",
+                                            style = MaterialTheme.typography.labelMedium.tabular(),
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = c.inkPrimary
+                                        )
+                                    }
+
+                                    if (outputPageCount > 1) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(CircleShape)
+                                                .semantics { contentDescription = "Next page" }
+                                                .bouncyClickable(
+                                                    targetScale = 0.92f,
+                                                    enabled = activePageIdx < outputPageCount - 1,
+                                                    role = Role.Button,
+                                                    onClick = onNextPage
+                                                )
+                                        ) {
+                                            StudioIcons.Chevron(
+                                                tint = if (activePageIdx < outputPageCount - 1) c.inkPrimary else c.inkSubtle,
+                                                pointRight = true,
+                                                size = 14.dp
+                                            )
+                                        }
+                                    }
+
+                                    if (canFlip) {
+                                        Text(
+                                            text = "Flip",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = c.accentPressInk,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .semantics { contentDescription = "Flip duplex side" }
+                                                .bouncyClickable(targetScale = 0.94f, role = Role.Button, onClick = onFlipSide)
+                                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (showScanPreviewPill) {
                             Surface(
                                 shape = CircleShape,
                                 color = c.sheetSurface.copy(alpha = 0.94f),
@@ -2168,18 +2891,12 @@ class MainActivity : ComponentActivity() {
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     StudioIcons.Eye(
-                                        tint = if (isScannerMode) scanAccent else c.inkMuted,
+                                        tint = scanAccent,
                                         size = 16.dp
                                     )
-                                    val previewPillLabel = if (isScannerMode) {
-                                        if (scanPages.size > 1) {
-                                            "Preview Â· ${scanVerticalListState.firstVisibleItemIndex + 1}/${scanPages.size}"
-                                        } else "Preview"
-                                    } else {
-                                        if (outputPageCount > 1) {
-                                            "Preview Â· ${docVerticalListState.firstVisibleItemIndex + 1}/$outputPageCount"
-                                        } else "Preview"
-                                    }
+                                    val previewPillLabel = if (scanPages.size > 1) {
+                                        "Preview Â· ${scanVerticalListState.firstVisibleItemIndex + 1}/${scanPages.size}"
+                                    } else "Preview"
                                     Text(
                                         text = previewPillLabel,
                                         style = MaterialTheme.typography.labelMedium.tabular(),
@@ -2429,7 +3146,7 @@ class MainActivity : ComponentActivity() {
                                         isScannerMode -> "No scanner found Â· tap to add by IP"
                                         isScanning -> "Scanning Wi-Fi, USB & Bluetoothâ€¦"
                                         selectedPrinter != null -> "${selectedPrinter.transport.label} Â· ${selectedPrinter.host}"
-                                        else -> "Searching Wi-Fi, USB & Bluetooth"
+                                        else -> "No printers found · tap to retry or add"
                                     }
                                     Text(
                                         text = deviceSub,
@@ -2446,9 +3163,11 @@ class MainActivity : ComponentActivity() {
                                 ) {
                                     val statusPillText = when {
                                         isScannerMode && selectedScanner != null -> "eSCL"
-                                        isScannerMode -> "Offline"
+                                        isScannerMode && isDiscoveringScanners -> "Searching"
+                                        isScannerMode -> "No scanner"
                                         selectedPrinter != null -> "Ready"
-                                        else -> "Searching"
+                                        isScanning -> "Searching"
+                                        else -> "No printer"
                                     }
                                     val hasActiveDevice = if (isScannerMode) selectedScanner != null else selectedPrinter != null
                                     Surface(
@@ -2630,12 +3349,38 @@ class MainActivity : ComponentActivity() {
                                         border = BorderStroke(1.dp, c.hairline),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Text(
-                                            text = "No eSCL scanners discovered yet.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = c.inkMuted,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
-                                        )
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = if (isDiscoveringScanners) {
+                                                    "Searching for eSCL scanners on your network…"
+                                                } else {
+                                                    "No scanners found on this network."
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = c.inkMuted
+                                            )
+                                            if (!isDiscoveringScanners) {
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    OutlinedButton(
+                                                        onClick = { scanDiscoverySeed++ },
+                                                        shape = CircleShape,
+                                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                                    ) {
+                                                        Text("Retry", style = MaterialTheme.typography.labelMedium)
+                                                    }
+                                                    OutlinedButton(
+                                                        onClick = { showManualScannerForm = true },
+                                                        shape = CircleShape,
+                                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                                    ) {
+                                                        Text("Add by IP", style = MaterialTheme.typography.labelMedium)
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 } else {
                                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2752,12 +3497,38 @@ class MainActivity : ComponentActivity() {
                                     border = BorderStroke(1.dp, c.hairline),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text(
-                                        text = if (isScannerMode) "No scanners or MFPs discovered yet." else "No printers discovered yet.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = c.inkMuted,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
-                                    )
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isScanning) {
+                                                "Searching Wi-Fi, USB & Bluetooth printers…"
+                                            } else {
+                                                "No printers found on this network."
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = c.inkMuted
+                                        )
+                                        if (!isScanning) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                OutlinedButton(
+                                                    onClick = onRefreshPrinters,
+                                                    shape = CircleShape,
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                                ) {
+                                                    Text("Retry", style = MaterialTheme.typography.labelMedium)
+                                                }
+                                                OutlinedButton(
+                                                    onClick = onAddManualPrinter,
+                                                    shape = CircleShape,
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                                ) {
+                                                    Text("Add Printer", style = MaterialTheme.typography.labelMedium)
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             } else {
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2798,6 +3569,42 @@ class MainActivity : ComponentActivity() {
                                                     StudioIcons.Checkmark(tint = c.accentPressInk, size = 16.dp)
                                                 }
                                             }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (!isScannerMode && showBluetoothPermissionBanner) {
+                                Surface(
+                                    shape = RoundedCornerShape(StudioPalette.ControlRadius),
+                                    color = c.paperCanvas,
+                                    border = BorderStroke(1.dp, c.hairline),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = if (bluetoothPermissionDenied) {
+                                                "Bluetooth permission denied. Wi-Fi & USB still work; allow Bluetooth in Settings for thermal printers."
+                                            } else {
+                                                "Allow Bluetooth access to discover paired thermal printers."
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = c.inkMuted,
+                                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                        )
+                                        OutlinedButton(
+                                            onClick = if (bluetoothPermissionDenied) onOpenAppSettings else onRequestBluetoothPermission,
+                                            shape = CircleShape,
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(
+                                                text = if (bluetoothPermissionDenied) "Settings" else "Allow",
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
                                         }
                                     }
                                 }
@@ -2964,6 +3771,71 @@ class MainActivity : ComponentActivity() {
 
                             HorizontalDivider(thickness = 0.5.dp, color = c.hairline.copy(alpha = 0.55f))
 
+                            if (scanPages.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Add Page",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = c.inkPrimary
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = c.matteWell,
+                                            border = BorderStroke(1.dp, c.hairline),
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .bouncyClickable(targetScale = 0.95f, role = Role.Button) {
+                                                    launchCameraCapture()
+                                                }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.sm),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                StudioIcons.Camera(tint = scanAccent, size = 14.dp)
+                                                Text(
+                                                    text = "Take Photo",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = c.inkPrimary
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = c.matteWell,
+                                            border = BorderStroke(1.dp, c.hairline),
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .bouncyClickable(targetScale = 0.95f, role = Role.Button) {
+                                                    importScanImageLauncher.launch("image/*")
+                                                }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.sm),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                StudioIcons.PhotoFrame(tint = scanAccent, size = 14.dp)
+                                                Text(
+                                                    text = "Import Photo",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = c.inkPrimary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                HorizontalDivider(thickness = 0.5.dp, color = c.hairline.copy(alpha = 0.55f))
+                            }
+
                             // 4-Circle Scanner Actions Row
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -3078,8 +3950,7 @@ class MainActivity : ComponentActivity() {
                                     activeBorderColor = scanAccent.copy(alpha = 0.45f),
                                     onClick = {
                                         if (scanPages.isNotEmpty()) {
-                                            onScanPagesChange(emptyList())
-                                            scanStatusMessage = null
+                                            showClearScanConfirm = true
                                         }
                                     }
                                 ) { tint -> StudioIcons.Trash(tint = tint, size = 20.dp) }
@@ -3104,7 +3975,7 @@ class MainActivity : ComponentActivity() {
                                         val caps = scannerCaps
                                         val reqW = caps?.maxWidth300ths?.takeIf { it in 300..2480 } ?: 2480
                                         val reqH = caps?.maxHeight300ths?.takeIf { it in 300..3508 } ?: 3508
-                                        val scanRes = EsclScannerClient.scanPage(
+                                        val scanRes = EsclScannerClient.scanPages(
                                             endpoint = ep,
                                             dpi = selectedDpi,
                                             colorMode = selectedScanColorMode,
@@ -3114,23 +3985,32 @@ class MainActivity : ComponentActivity() {
                                             onStatus = { phase -> scanPhaseText = phase }
                                         )
                                         scanPhaseText = "Reconstructing raster image..."
-                                        val decoded = scanRes.mapCatching { bytes ->
+                                        val decoded = scanRes.mapCatching { pageBytesList ->
                                             withContext(Dispatchers.IO) {
-                                                decodeSampledBitmapFromBytes(bytes, maxEdgePx = 2200)
-                                                    ?: error("Scanner returned unsupported image format (${bytes.size} bytes)")
+                                                pageBytesList.mapIndexed { idx, bytes ->
+                                                    decodeSampledBitmapFromBytes(bytes, maxEdgePx = 2200)
+                                                        ?: error("Scanner returned unsupported image format on page ${idx + 1} (${bytes.size} bytes)")
+                                                }
                                             }
                                         }
                                         isScanningPage = false
-                                        decoded.onSuccess { bmp ->
-                                            val nextNum = scanPages.size + 1
-                                            val page = CapturedScanPage(
-                                                id = ScanCaptureHelpers.nextId(),
-                                                label = "Scan Page $nextNum (${selectedDpi} DPI)",
-                                                sourceBitmap = bmp,
-                                                processedBitmap = bmp
-                                            )
-                                            onScanPagesChange(scanPages + page)
-                                            scanStatusMessage = "Scanned page $nextNum from ${ep.name}"
+                                        decoded.onSuccess { bitmaps ->
+                                            val startNum = scanPages.size + 1
+                                            val newPages = bitmaps.mapIndexed { offset, bmp ->
+                                                val num = startNum + offset
+                                                CapturedScanPage(
+                                                    id = ScanCaptureHelpers.nextId(),
+                                                    label = "Scan Page $num (${selectedDpi} DPI)",
+                                                    sourceBitmap = bmp,
+                                                    processedBitmap = bmp
+                                                )
+                                            }
+                                            onScanPagesChange(scanPages + newPages)
+                                            scanStatusMessage = if (newPages.size == 1) {
+                                                "Scanned page $startNum from ${ep.name}"
+                                            } else {
+                                                "Scanned ${newPages.size} pages from ${ep.name}"
+                                            }
                                             scanStatusIsError = false
                                         }.onFailure { err ->
                                             scanStatusMessage = err.message ?: "Scan failed"
@@ -3371,6 +4251,9 @@ class MainActivity : ComponentActivity() {
                                     currentPageIndex = pageIndex,
                                     printer = selectedPrinter,
                                     embedded = true,
+                                    hasIdBackImage = secondaryIdBackBitmap != null,
+                                    onPickIdBack = onPickIdBack,
+                                    onClearIdBack = onClearIdBack,
                                     onChange = onOptionsChange
                                 )
                             }
@@ -3379,10 +4262,20 @@ class MainActivity : ComponentActivity() {
                     }
 
                     // Bottom Pill CTA + Options button beside CTA (pinned)
-                    val canPrint = selectedPrinter != null && docInfo != null
+                    val isPageRangeValid = docInfo?.let {
+                        PageRenderer.isValidPageRangeSpec(options.pageRangeSpec, it.pageCount)
+                    } ?: true
+                    val canPrint = canPrintDocument(
+                        hasPrinter = selectedPrinter != null,
+                        hasDoc = docInfo != null,
+                        outputPageCount = outputPageCount,
+                        pageRangeSpec = options.pageRangeSpec,
+                        totalPages = docInfo?.pageCount ?: 0
+                    )
                     val ctaLabel = when {
                         selectedPrinter == null -> "Waiting for a Printer"
                         docInfo == null -> "Choose a File to Print"
+                        !isPageRangeValid || outputPageCount <= 0 -> "Fix Page Range"
                         isPrinting -> "Add to Queue"
                         else -> "Print with ${selectedPrinter.name}"
                     }
@@ -4510,6 +5403,9 @@ class MainActivity : ComponentActivity() {
         currentPageIndex: Int,
         printer: DiscoveredPrinter?,
         embedded: Boolean = false,
+        hasIdBackImage: Boolean = false,
+        onPickIdBack: () -> Unit = {},
+        onClearIdBack: () -> Unit = {},
         onChange: (PrintJobOptions) -> Unit
     ) {
         val c = StudioPalette.current
@@ -4731,6 +5627,34 @@ class MainActivity : ComponentActivity() {
                             selected = options.layoutMode == mode,
                             onClick = { onChange(options.copy(layoutMode = mode)) }
                         )
+                    }
+                }
+                if (options.layoutMode == PageLayoutMode.ID_CARD_2IN1) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OptionChip(
+                            label = if (hasIdBackImage) "Change Back Image" else "Pick Back Image",
+                            selected = hasIdBackImage,
+                            onClick = onPickIdBack
+                        )
+                        if (hasIdBackImage) {
+                            TextButton(
+                                onClick = onClearIdBack,
+                                modifier = Modifier.defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                            ) {
+                                Text("Clear", color = c.inkMuted, style = MaterialTheme.typography.labelMedium)
+                            }
+                        } else {
+                            Text(
+                                text = "Optional 2nd image for ID back",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = c.inkMuted,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
 
@@ -6409,6 +7333,17 @@ class MainActivity : ComponentActivity() {
             return if (pageIndex % 2 == 0) pageIndex + 1 < pageCount else true
         }
 
+        internal fun canPrintDocument(
+            hasPrinter: Boolean,
+            hasDoc: Boolean,
+            outputPageCount: Int,
+            pageRangeSpec: String,
+            totalPages: Int
+        ): Boolean {
+            if (!hasPrinter || !hasDoc || outputPageCount <= 0) return false
+            return PageRenderer.isValidPageRangeSpec(pageRangeSpec, totalPages)
+        }
+
         internal fun previewAspectRatio(paperSize: PaperSize, orientation: PageOrientation): Float {
             val effW = paperSize.effectiveWidth(300, orientation).toFloat()
             val effH = paperSize.effectiveHeight(300, orientation).toFloat().coerceAtLeast(1f)
@@ -6444,6 +7379,24 @@ class MainActivity : ComponentActivity() {
                 ?.replace(Regex("[^A-Za-z0-9._-]"), "_")
                 ?.take(60)
             return cleaned?.takeIf { it.isNotBlank() }
+        }
+
+        internal fun requiredBluetoothPermissions(sdkInt: Int = Build.VERSION.SDK_INT): Array<String> {
+            return if (sdkInt >= Build.VERSION_CODES.S) {
+                arrayOf(
+                    Manifest.permission.BLUETOOTH_CONNECT,
+                    Manifest.permission.BLUETOOTH_SCAN
+                )
+            } else {
+                emptyArray()
+            }
+        }
+
+        internal fun hasBluetoothPermissions(context: Context): Boolean {
+            val required = requiredBluetoothPermissions()
+            return required.all {
+                ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+            }
         }
     }
 }

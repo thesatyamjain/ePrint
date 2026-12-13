@@ -43,6 +43,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -51,6 +52,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -164,6 +166,7 @@ class AddPrintersActivity : ComponentActivity() {
         var diagnosticResult by remember { mutableStateOf<ProbeDiagnosticResult?>(null) }
         var hostError by rememberSaveable { mutableStateOf<String?>(null) }
         var savedList by remember { mutableStateOf(PrinterStore.loadManualPrinters(this@AddPrintersActivity)) }
+        var printerPendingRemoval by remember { mutableStateOf<DiscoveredPrinter?>(null) }
 
         val portInvalid = portText.isNotEmpty() && validatePort(portText, transport) == null
 
@@ -484,20 +487,20 @@ class AddPrintersActivity : ComponentActivity() {
                                                 val model = snmp?.makeAndModel?.takeIf { it.isNotBlank() } ?: "Direct Socket Target"
                                                 diagnosticResult = ProbeDiagnosticResult(
                                                     success = true,
-                                                    summaryTitle = "TCP Port $port Reachable",
+                                                    summaryTitle = "Printer Port $port Reachable",
                                                     attemptedHost = cleanHost,
                                                     attemptedPort = port,
                                                     makeAndModel = model,
                                                     protocolDetails = "${activeTransport.label} (Port $port)",
-                                                    hardwareFeatures = if (snmp != null) "SNMP verified • Direct hardware stream" else "Port open and accepting stream"
+                                                    hardwareFeatures = if (snmp != null) "Verified • Direct socket printing" else "Port open and accepting print jobs"
                                                 )
                                             } else {
                                                 diagnosticResult = ProbeDiagnosticResult(
                                                     success = false,
-                                                    summaryTitle = "Port Unreachable",
+                                                    summaryTitle = "Printer Unreachable",
                                                     attemptedHost = cleanHost,
                                                     attemptedPort = port,
-                                                    errorMessage = "Could not establish TCP socket connection to $cleanHost:$port within 2500ms."
+                                                    errorMessage = "Could not connect to $cleanHost on port $port. Make sure the printer is powered on and on the same Wi-Fi network."
                                                 )
                                             }
                                         } else {
@@ -516,7 +519,7 @@ class AddPrintersActivity : ComponentActivity() {
 
                                                 diagnosticResult = ProbeDiagnosticResult(
                                                     success = true,
-                                                    summaryTitle = "Verified Driverless IPP Endpoint",
+                                                    summaryTitle = "Verified Network Printer (IPP)",
                                                     attemptedHost = cleanHost,
                                                     attemptedPort = port,
                                                     makeAndModel = caps.makeAndModel.ifBlank { caps.printerName }.ifBlank { cleanHost },
@@ -527,10 +530,10 @@ class AddPrintersActivity : ComponentActivity() {
                                             } else {
                                                 diagnosticResult = ProbeDiagnosticResult(
                                                     success = false,
-                                                    summaryTitle = "IPP Probe Failed",
+                                                    summaryTitle = "Printer Didn't Respond",
                                                     attemptedHost = cleanHost,
                                                     attemptedPort = port,
-                                                    errorMessage = "No valid IPP response received at ${candidate.ippHttpUrl()}. Verify IPP printing is enabled in the printer's network settings."
+                                                    errorMessage = "No printing response from ${candidate.ippHttpUrl()}. Check that the IP address is correct and network printing (IPP) is enabled on the printer."
                                                 )
                                             }
                                         }
@@ -542,7 +545,7 @@ class AddPrintersActivity : ComponentActivity() {
                                             summaryTitle = "Connection Error",
                                             attemptedHost = cleanHost,
                                             attemptedPort = port,
-                                            errorMessage = t.message ?: "Network probe encountered an unexpected error."
+                                            errorMessage = t.message ?: "Could not reach the printer. Check the address and your Wi-Fi connection."
                                         )
                                     } finally {
                                         probing = false
@@ -647,8 +650,7 @@ class AddPrintersActivity : ComponentActivity() {
                                         .defaultMinSize(minWidth = StudioSpacing.MinTouchTarget, minHeight = StudioSpacing.MinTouchTarget)
                                         .clip(RoundedCornerShape(StudioPalette.BadgeRadius))
                                         .bouncyClickable(role = Role.Button) {
-                                            PrinterStore.removeManualPrinter(this@AddPrintersActivity, saved)
-                                            savedList = PrinterStore.loadManualPrinters(this@AddPrintersActivity)
+                                            printerPendingRemoval = saved
                                         }
                                 ) {
                                     Box(
@@ -669,6 +671,42 @@ class AddPrintersActivity : ComponentActivity() {
             }
 
             Spacer(Modifier.height(StudioSpacing.lg))
+        }
+
+        printerPendingRemoval?.let { target ->
+            AlertDialog(
+                onDismissRequest = { printerPendingRemoval = null },
+                title = {
+                    Text(
+                        text = "Remove saved printer?",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = palette.inkPrimary
+                    )
+                },
+                text = {
+                    Text(
+                        text = "Remove ${target.name} (${formatHostPort(target.host, target.port)}) from your saved printers?",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.inkMuted
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            PrinterStore.removeManualPrinter(this@AddPrintersActivity, target)
+                            savedList = PrinterStore.loadManualPrinters(this@AddPrintersActivity)
+                            printerPendingRemoval = null
+                        }
+                    ) {
+                        Text("Remove", color = palette.alertVenetian, fontWeight = FontWeight.SemiBold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { printerPendingRemoval = null }) {
+                        Text("Cancel", color = palette.inkPrimary)
+                    }
+                }
+            )
         }
     }
 
@@ -881,9 +919,9 @@ class AddPrintersActivity : ComponentActivity() {
                         )
 
                         DiagnosticHintItem("Verify the printer is powered on and joined to this Wi-Fi network.")
-                        DiagnosticHintItem("Check that your Android device is on the same local subnet (no AP isolation).")
-                        DiagnosticHintItem("Ensure port ${result.attemptedPort} is open and not blocked by router rules.")
-                        DiagnosticHintItem("If using a .local name, try the numeric IPv4 address directly.")
+                        DiagnosticHintItem("Make sure your phone and printer are on the same Wi-Fi network (not a guest network).")
+                        DiagnosticHintItem("Check that port ${result.attemptedPort} isn't blocked by your router or firewall.")
+                        DiagnosticHintItem("If using a .local name, try typing the printer's IP address (e.g. 192.168.1.50) instead.")
                     }
                 }
             }
