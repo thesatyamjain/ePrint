@@ -432,12 +432,20 @@ class OpenPrintService : PrintService() {
             }
         }
 
-        private fun defaultRawCapabilities(printer: DiscoveredPrinter) = PrinterCapabilities(
-            printerName = printer.name,
-            makeAndModel = printer.makeAndModel,
-            colorSupported = true,
-            duplexSupported = false
-        )
+        private fun defaultRawCapabilities(printer: DiscoveredPrinter): PrinterCapabilities {
+            val canDuplex = !printer.isBluetooth
+            return PrinterCapabilities(
+                printerName = printer.name,
+                makeAndModel = printer.makeAndModel,
+                colorSupported = true,
+                duplexSupported = canDuplex,
+                sidesSupported = if (canDuplex) {
+                    listOf("one-sided", "two-sided-long-edge", "two-sided-short-edge")
+                } else {
+                    listOf("one-sided")
+                }
+            )
+        }
 
         private fun isTcpReachable(host: String, port: Int, timeoutMs: Int = 1500): Boolean =
             runCatching {

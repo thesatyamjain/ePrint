@@ -198,7 +198,7 @@ data class PrinterCapabilities(
     }
 
     fun supportsSides(sidesIppValue: String): Boolean =
-        sidesSupported.any { it.equals(sidesIppValue, ignoreCase = true) }
+        sidesSupported.isEmpty() || sidesSupported.any { it.equals(sidesIppValue, ignoreCase = true) }
 
     private fun matchesFormat(mime: String): Boolean =
         documentFormatsSupported.any {

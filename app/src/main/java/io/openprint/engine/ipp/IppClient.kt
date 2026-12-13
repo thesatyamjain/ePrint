@@ -443,6 +443,99 @@ object IppClient {
         )
     }
 
+    /**
+     * Sends a multi-page JPEG print job as a single IPP job (one Create-Job followed by
+     * Send-Document per page) so printers can apply duplexing across pages.
+     * Returns null if Create-Job / Send-Document is unsupported or rejected before streaming.
+     */
+    suspend fun printMultiDocumentJpeg(
+        printer: DiscoveredPrinter,
+        pageCount: Int,
+        options: PrintJobOptions,
+        renderPageBytes: (pageIndex: Int) -> ByteArray,
+        onPageProgress: (pageIndex: Int, sent: Long, total: Long) -> Unit = { _, _, _ -> }
+    ): Result<PrintJobResult>? = withContext(Dispatchers.IO) {
+        if (pageCount <= 1) return@withContext null
+        val caps = printer.capabilities
+        if (caps != null && (!caps.supportsOperation(IppCodec.OP_CREATE_JOB) || !caps.supportsOperation(IppCodec.OP_SEND_DOCUMENT))) {
+            return@withContext null
+        }
+        val effectiveOptions = clampOptionsToCapabilities(options, caps)
+        val prefers2 = caps?.prefersIpp2 ?: true
+        val verMajor = if (prefers2) 2 else 1
+        val verMinor = if (prefers2) 0 else 1
+        val supportedAttrs = caps?.jobCreationAttributesSupported ?: emptySet()
+        val maxCopies = caps?.maxCopies ?: 99
+        val mediaName = effectiveOptions.paperSize.resolvePwgMediaName(caps?.mediaSupported)
+
+        val createBytes = IppCodec.buildCreateJobRequest(
+            requestId = nextRequestId.getAndIncrement(),
+            printerUri = printer.ippPrinterUri(),
+            options = effectiveOptions,
+            includeMedia = true,
+            includeColorAndSides = true,
+            includeSides = true,
+            versionMajor = verMajor,
+            versionMinor = verMinor,
+            supportedJobAttrs = supportedAttrs,
+            includeCopies = true,
+            maxCopies = maxCopies,
+            mediaNameOverride = mediaName,
+            includeFidelity = false
+        )
+        val createResp = runCatchingCancellable {
+            val respBytes = postIpp(printer, createBytes.size.toLong(), readTimeoutMs = 15_000) { it.write(createBytes) }
+            IppCodec.parseResponse(respBytes)
+        }.getOrNull() ?: return@withContext null
+
+        if (!createResp.isSuccess) return@withContext null
+        val jobId = createResp.firstInt("job-id") ?: return@withContext null
+
+        return@withContext runCatchingCancellable {
+            var lastRes: PrintJobResult? = null
+            for (pageIdx in 0 until pageCount) {
+                val jpegBytes = renderPageBytes(pageIdx)
+                val totalBytes = jpegBytes.size.toLong()
+                val sendHeader = IppCodec.buildSendDocumentHeader(
+                    requestId = nextRequestId.getAndIncrement(),
+                    printerUri = printer.ippPrinterUri(),
+                    jobId = jobId,
+                    documentFormat = "image/jpeg",
+                    lastDocument = pageIdx == pageCount - 1,
+                    versionMajor = verMajor,
+                    versionMinor = verMinor
+                )
+                val sendBytes = postIpp(printer, sendHeader.size.toLong() + totalBytes, readTimeoutMs = 60_000) { out ->
+                    out.write(sendHeader)
+                    var sent = 0L
+                    var offset = 0
+                    val chunk = 16 * 1024
+                    while (offset < jpegBytes.size) {
+                        val len = minOf(chunk, jpegBytes.size - offset)
+                        out.write(jpegBytes, offset, len)
+                        offset += len
+                        sent += len
+                        onPageProgress(pageIdx, sent, totalBytes)
+                    }
+                    out.flush()
+                }
+                val sendResp = IppCodec.parseResponse(sendBytes) ?: error("Invalid IPP Send-Document response")
+                val resolvedJobId = sendResp.firstInt("job-id") ?: jobId
+                val msg = sendResp.firstString("status-message")
+                    ?: if (sendResp.isSuccess) "Accepted (job #$resolvedJobId)" else "IPP error 0x${sendResp.statusCode.toString(16)}"
+                lastRes = PrintJobResult(
+                    success = sendResp.isSuccess,
+                    jobId = resolvedJobId,
+                    statusCode = sendResp.statusCode,
+                    statusMessage = msg,
+                    jobState = sendResp.firstInt("job-state")
+                )
+                if (!sendResp.isSuccess) break
+            }
+            lastRes ?: error("No pages sent")
+        }
+    }
+
     internal fun clampOptionsToCapabilities(
         options: PrintJobOptions,
         caps: PrinterCapabilities?

@@ -478,6 +478,54 @@ class ServiceAndUiHelpersTest {
         assertTrue(PrinterStore.loadPrintHistory(fakePrefs).isEmpty())
     }
 
+    @Test
+    fun executeWithPlanFallbacksPrefersUrfOverJpegWhenDuplexEnabled() {
+        val caps = PrinterCapabilities(
+            documentFormatsSupported = setOf("application/pdf", "image/urf", "image/jpeg"),
+            duplexSupported = true,
+            sidesSupported = listOf("one-sided", "two-sided-long-edge")
+        )
+        val duplexAttempts = mutableListOf<PrintCoordinator.WirePlan>()
+        kotlinx.coroutines.runBlocking {
+            PrintCoordinator.executeWithPlanFallbacks(
+                initialPlan = PrintCoordinator.WirePlan.IPP_PDF,
+                caps = caps,
+                allowFallback = false,
+                preferredTransport = null,
+                preferMultiPageJob = true,
+                onSwitchStatus = {}
+            ) { plan ->
+                duplexAttempts += plan
+                if (plan == PrintCoordinator.WirePlan.IPP_PDF) throw IllegalStateException("PDF rejected")
+                "ok"
+            }
+        }
+        assertEquals(
+            listOf(PrintCoordinator.WirePlan.IPP_PDF, PrintCoordinator.WirePlan.IPP_URF),
+            duplexAttempts
+        )
+
+        val simplexAttempts = mutableListOf<PrintCoordinator.WirePlan>()
+        kotlinx.coroutines.runBlocking {
+            PrintCoordinator.executeWithPlanFallbacks(
+                initialPlan = PrintCoordinator.WirePlan.IPP_PDF,
+                caps = caps,
+                allowFallback = false,
+                preferredTransport = null,
+                preferMultiPageJob = false,
+                onSwitchStatus = {}
+            ) { plan ->
+                simplexAttempts += plan
+                if (plan == PrintCoordinator.WirePlan.IPP_PDF) throw IllegalStateException("PDF rejected")
+                "ok"
+            }
+        }
+        assertEquals(
+            listOf(PrintCoordinator.WirePlan.IPP_PDF, PrintCoordinator.WirePlan.IPP_JPEG),
+            simplexAttempts
+        )
+    }
+
     private class FakeSharedPreferences : SharedPreferences {
         private val data = mutableMapOf<String, Any>()
 

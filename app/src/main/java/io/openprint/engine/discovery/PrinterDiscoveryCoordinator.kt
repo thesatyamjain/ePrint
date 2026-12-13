@@ -30,6 +30,8 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object PrinterDiscoveryCoordinator {
 
+    const val DISCOVERY_WINDOW_MS = 8_000L
+
     fun scanAll(context: Context): Flow<List<DiscoveredPrinter>> = channelFlow {
         val byHost = linkedMapOf<String, DiscoveredPrinter>()
         val probedEndpoints = ConcurrentHashMap.newKeySet<String>()
@@ -150,6 +152,12 @@ object PrinterDiscoveryCoordinator {
                 return caps?.copy(inkSupplies = snmpInk) ?: PrinterCapabilities(
                     printerName = target.name,
                     makeAndModel = target.makeAndModel,
+                    duplexSupported = !target.isBluetooth,
+                    sidesSupported = if (target.isBluetooth) {
+                        listOf("one-sided")
+                    } else {
+                        listOf("one-sided", "two-sided-long-edge", "two-sided-short-edge")
+                    },
                     inkSupplies = snmpInk
                 )
             }

@@ -611,4 +611,33 @@ class IppCodecTest {
         assertEquals(2, jobs[1].impressionsCompleted)
         assertEquals(4, jobs[1].impressionsTotal)
     }
+
+    @Test
+    fun parseCapabilitiesDistinguishesOmittedSidesFromExplicitOneSided() {
+        val omittedBytes = buildCapabilitiesResponseBytes(
+            requestId = 88,
+            printerName = "Generic IPP",
+            makeModel = "Generic",
+            formats = listOf("application/pdf"),
+            markers = emptyList(),
+            duplexSides = emptyList()
+        )
+        val omittedCaps = IppCodec.parseCapabilities(IppCodec.parseResponse(omittedBytes)!!)
+        assertTrue(omittedCaps.duplexSupported)
+        assertTrue(omittedCaps.sidesSupported.isEmpty())
+        assertTrue(omittedCaps.supportsSides(DuplexMode.LONG_EDGE.ippValue))
+
+        val explicitOneSidedBytes = buildCapabilitiesResponseBytes(
+            requestId = 89,
+            printerName = "Simplex Only",
+            makeModel = "Simplex",
+            formats = listOf("application/pdf"),
+            markers = emptyList(),
+            duplexSides = listOf("one-sided")
+        )
+        val oneSidedCaps = IppCodec.parseCapabilities(IppCodec.parseResponse(explicitOneSidedBytes)!!)
+        assertFalse(oneSidedCaps.duplexSupported)
+        assertEquals(listOf("one-sided"), oneSidedCaps.sidesSupported)
+        assertFalse(oneSidedCaps.supportsSides(DuplexMode.LONG_EDGE.ippValue))
+    }
 }

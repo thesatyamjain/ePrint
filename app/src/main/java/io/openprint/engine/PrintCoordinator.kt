@@ -248,6 +248,10 @@ object PrintCoordinator {
             return
         }
 
+        if (options.duplexMode != DuplexMode.SIMPLEX && caps != null && !caps.duplexSupported) {
+            onState(JobState.Preparing("${activePrinter.name} reports single-sided only; printing 1-sided."))
+        }
+
         val selected = selectWirePlan(
             printer = activePrinter,
             isPdfSource = isPdfSource,
@@ -272,6 +276,7 @@ object PrintCoordinator {
                 caps = caps,
                 allowFallback = allowFallback,
                 preferredTransport = options.preferredTransport,
+                preferMultiPageJob = options.duplexMode != DuplexMode.SIMPLEX,
                 onSwitchStatus = { msg -> onState(JobState.Preparing(msg)) }
             ) { chosenPlan ->
                 executeForPlan(activePrinter, chosenPlan)
@@ -289,6 +294,7 @@ object PrintCoordinator {
         caps: PrinterCapabilities?,
         allowFallback: Boolean,
         preferredTransport: PrinterTransport?,
+        preferMultiPageJob: Boolean = false,
         onSwitchStatus: (String) -> Unit,
         executePlan: suspend (WirePlan) -> T
     ): T {
@@ -307,13 +313,18 @@ object PrintCoordinator {
         }
 
         if (initialPlan == WirePlan.IPP_PDF) {
-            val preferJpegFirst = caps != null && !caps.supportsPwgRaster && caps.supportsJpeg
-            val secondPlan = if (preferJpegFirst) WirePlan.IPP_JPEG else WirePlan.IPP_PWG_RASTER
+            val preferJpegFirst = !preferMultiPageJob && caps != null && !caps.supportsPwgRaster && caps.supportsJpeg
+            val preferUrfFirst = preferMultiPageJob && caps != null && !caps.supportsPwgRaster && caps.supportsUrf
+            val secondPlan = when {
+                preferUrfFirst -> WirePlan.IPP_URF
+                preferJpegFirst -> WirePlan.IPP_JPEG
+                else -> WirePlan.IPP_PWG_RASTER
+            }
             onSwitchStatus(
-                if (secondPlan == WirePlan.IPP_JPEG) {
-                    "Printer rejected PDF; retrying via IPP JPEG..."
-                } else {
-                    "Printer rejected PDF; rasterizing to PWG-Raster..."
+                when (secondPlan) {
+                    WirePlan.IPP_JPEG -> "Printer rejected PDF; retrying via IPP JPEG..."
+                    WirePlan.IPP_URF -> "Printer rejected PDF; rasterizing to IPP URF..."
+                    else -> "Printer rejected PDF; rasterizing to PWG-Raster..."
                 }
             )
             lastErr = try {
@@ -630,6 +641,50 @@ object PrintCoordinator {
                 val targetW = options.paperSize.effectiveWidth(options.dpi, options.orientation)
                 val targetH = options.paperSize.effectiveHeight(options.dpi, options.orientation)
                 var lastRes: IppClient.PrintJobResult? = null
+                if (totalPages > 1 && options.duplexMode != DuplexMode.SIMPLEX) {
+                    val multiRes = IppClient.printMultiDocumentJpeg(
+                        printer = printer,
+                        pageCount = totalPages,
+                        options = options,
+                        renderPageBytes = { pageIdx ->
+                            onState(
+                                JobState.Sending(
+                                    page = pageIdx + 1,
+                                    totalPages = totalPages,
+                                    progress = pageIdx.toFloat() / totalPages.coerceAtLeast(1),
+                                    transportLabel = plan.label
+                                )
+                            )
+                            val bmp = renderPage(pageIdx, options, targetW, targetH)
+                                ?: error("Failed to render page ${pageIdx + 1}")
+                            try {
+                                PageRenderer.encodeBitmapToJpegBytes(bmp)
+                            } finally {
+                                bmp.recycle()
+                            }
+                        },
+                        onPageProgress = { pageIdx, sent, totalBytes ->
+                            val pageFrac = if (totalBytes > 0L) sent.toFloat() / totalBytes else 1f
+                            val overallFrac = (pageIdx + pageFrac) / totalPages.coerceAtLeast(1)
+                            onState(
+                                JobState.Sending(
+                                    page = pageIdx + 1,
+                                    totalPages = totalPages,
+                                    progress = overallFrac.coerceIn(0f, 1f),
+                                    bytesSent = sent,
+                                    totalBytes = totalBytes,
+                                    transportLabel = plan.label
+                                )
+                            )
+                        }
+                    )
+                    if (multiRes != null) {
+                        val res = multiRes.getOrThrow()
+                        if (!res.success) error(res.statusMessage)
+                        awaitIppJobCompletion(printer, res, knownTotalPages = totalPages, onState = onState)
+                        return
+                    }
+                }
                 for (pageIdx in 0 until totalPages) {
                     currentCoroutineContext().ensureActive()
                     onState(
@@ -1102,6 +1157,7 @@ object PrintCoordinator {
                 caps = caps,
                 allowFallback = allowFallback,
                 preferredTransport = options.preferredTransport,
+                preferMultiPageJob = options.duplexMode != DuplexMode.SIMPLEX,
                 onSwitchStatus = { msg -> onProgress(0.10f, msg) }
             ) { chosenPlan ->
                 executeSystemPlan(context, activePrinter, pfd, options, chosenPlan, isCancelled, onProgress)

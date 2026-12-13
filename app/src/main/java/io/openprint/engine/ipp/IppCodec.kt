@@ -550,7 +550,13 @@ object IppCodec {
             InkSupply(name = name, colorHex = colorHex, levelPercent = level)
         }
 
-        val sides = response.stringList("sides-supported").ifEmpty { listOf("one-sided") }
+        // Distinguish omitted sides-supported (unknown -> allow user's duplex choice) from explicit ["one-sided"].
+        val rawSides = response.stringList("sides-supported")
+        val duplexSupported = if (rawSides.isEmpty()) {
+            true
+        } else {
+            rawSides.any { it.startsWith("two-sided", ignoreCase = true) }
+        }
         val maxCopies = (response.attributes["copies-supported"]
             ?.firstNotNullOfOrNull {
                 when (it) {
@@ -571,8 +577,8 @@ object IppCodec {
             documentFormatsSupported = response.stringList("document-format-supported").toSet(),
             mediaSupported = response.stringList("media-supported"),
             colorSupported = response.firstBool("color-supported") ?: true,
-            duplexSupported = sides.any { it.startsWith("two-sided", ignoreCase = true) },
-            sidesSupported = sides,
+            duplexSupported = duplexSupported,
+            sidesSupported = rawSides,
             maxCopies = maxCopies,
             inkSupplies = supplies,
             ippVersionsSupported = response.stringList("ipp-versions-supported").toSet(),
