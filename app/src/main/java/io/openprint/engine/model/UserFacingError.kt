@@ -49,7 +49,7 @@ object UserFacingErrorFormatter {
             return UserFacingError(
                 title = "Printer Error (HTTP 500)",
                 explanation = "The printer$atHost rejected the job. Its print queue may be paused or an error occurred on the printer.",
-                actionHint = "Check printer screen for alerts (paper jam, out of paper, low ink, or door open). If clear, restart printer (power off and on) or try Route: 'Raw: 9100'.",
+                actionHint = "Check printer screen for alerts (paper jam, out of paper, low ink, or door open). If clear, restart the printer (power off and on) or add it via Add Printer (Raw 9100).",
                 technicalDetail = msg.ifBlank { throwable?.toString() }
             )
         }
@@ -75,7 +75,7 @@ object UserFacingErrorFormatter {
             return UserFacingError(
                 title = "Unsupported Print Settings (HTTP 400)",
                 explanation = "The printer did not accept the print settings (e.g. paper size, resolution, or format).",
-                actionHint = "Try standard A4 or US Letter with Standard quality, or select Route: 'Raw: 9100' in Quality & Transport.",
+                actionHint = "In Print Setup, try standard A4 or US Letter with Standard quality, or add the printer via Add Printer using Raw 9100.",
                 technicalDetail = msg.ifBlank { throwable?.toString() }
             )
         }
@@ -166,7 +166,7 @@ object UserFacingErrorFormatter {
             return UserFacingError(
                 title = "Connection Interrupted",
                 explanation = "The printer closed the connection while receiving data.",
-                actionHint = "Restart the printer. In Print Setup > Transport, try setting Route to 'Raw: 9100' (ESC/P-R).",
+                actionHint = "Restart the printer and verify Wi-Fi signal, or add the printer via Add Printer using Raw 9100.",
                 technicalDetail = msg.ifBlank { throwable?.toString() }
             )
         }

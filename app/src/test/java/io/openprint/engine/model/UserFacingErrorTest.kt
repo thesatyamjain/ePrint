@@ -19,6 +19,7 @@ class UserFacingErrorTest {
         assertTrue("Explanation should describe printer rejection", error.explanation.contains("rejected the job"))
         assertTrue("Action advice should mention restart/power cycle", error.actionHint.contains("restart") || error.actionHint.contains("power"))
         assertTrue("Action advice should mention paper jam or ink", error.actionHint.contains("paper") && error.actionHint.contains("ink"))
+        assertTrue("Action advice should not reference non-existent Route setting", !error.actionHint.contains("Route:"))
         assertEquals(raw, error.technicalDetail)
     }
 
@@ -38,7 +39,10 @@ class UserFacingErrorTest {
         val error = UserFacingErrorFormatter.format(raw)
 
         assertEquals("Unsupported Print Settings (HTTP 400)", error.title)
-        assertTrue("Advice should mention paper size or settings", error.actionHint.contains("A4") || error.actionHint.contains("Raw: 9100"))
+        assertTrue("Advice should mention Print Setup and A4", error.actionHint.contains("Print Setup") && error.actionHint.contains("A4"))
+        assertTrue("Advice should mention Add Printer", error.actionHint.contains("Add Printer"))
+        assertTrue("Advice should not reference non-existent Quality & Transport", !error.actionHint.contains("Quality & Transport"))
+        assertTrue("Advice should not reference non-existent Route setting", !error.actionHint.contains("Route:"))
     }
 
     @Test
@@ -74,7 +78,9 @@ class UserFacingErrorTest {
         val error = UserFacingErrorFormatter.format("java.net.SocketException: Broken pipe")
 
         assertEquals("Connection Interrupted", error.title)
-        assertTrue("Advice should suggest Raw 9100 or restart", error.actionHint.contains("Raw: 9100") || error.actionHint.contains("Restart"))
+        assertTrue("Advice should suggest Add Printer / Raw 9100 or restart", error.actionHint.contains("Add Printer") && error.actionHint.contains("Raw 9100") && error.actionHint.contains("Restart"))
+        assertTrue("Advice should not reference non-existent Print Setup > Transport", !error.actionHint.contains("Print Setup > Transport"))
+        assertTrue("Advice should not reference non-existent Route setting", !error.actionHint.contains("Route"))
     }
 
     @Test

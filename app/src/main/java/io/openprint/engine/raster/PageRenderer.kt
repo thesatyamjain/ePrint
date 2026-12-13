@@ -446,15 +446,15 @@ object PageRenderer {
 
     /**
      * Parses a 1-based page range spec such as `"1-3, 5, 8-6"` into distinct, ordered 0-based
-     * page indices within `0 until totalPages`. Blank or syntactically invalid specs fall back to
-     * all pages (`0 until totalPages`), while syntactically valid specs whose tokens are all
-     * outside `1..totalPages` return an empty list.
+     * page indices within `0 until totalPages`. Blank specs return all pages (`0 until totalPages`),
+     * while syntactically invalid specs or specs whose tokens are all outside `1..totalPages`
+     * return an empty list.
      */
     fun parsePageRange(spec: String, totalPages: Int): List<Int> {
         if (totalPages <= 0) return emptyList()
         val trimmed = spec.trim()
         if (trimmed.isEmpty()) return (0 until totalPages).toList()
-        val tokens = parseRangeTokens(trimmed) ?: return (0 until totalPages).toList()
+        val tokens = parseRangeTokens(trimmed) ?: return emptyList()
 
         val selected = LinkedHashSet<Int>()
         for (token in tokens) {

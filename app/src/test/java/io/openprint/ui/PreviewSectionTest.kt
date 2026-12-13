@@ -176,4 +176,19 @@ class PreviewSectionTest {
         assertEquals(true, MainActivity.canFlipDuplexSheet(pageIndex = 2, pageCount = 4, isDuplex = true))
         assertEquals(true, MainActivity.canFlipDuplexSheet(pageIndex = 3, pageCount = 4, isDuplex = true))
     }
+
+    @Test
+    fun canPrintDocumentRequiresValidRangeAndPositiveOutputPages() {
+        assertEquals(true, MainActivity.canPrintDocument(hasPrinter = true, hasDoc = true, outputPageCount = 3, pageRangeSpec = "", totalPages = 3))
+        assertEquals(true, MainActivity.canPrintDocument(hasPrinter = true, hasDoc = true, outputPageCount = 2, pageRangeSpec = "1-2", totalPages = 3))
+
+        // Invalid output page count or syntax disables printing
+        assertEquals(false, MainActivity.canPrintDocument(hasPrinter = true, hasDoc = true, outputPageCount = 0, pageRangeSpec = "", totalPages = 3))
+        assertEquals(false, MainActivity.canPrintDocument(hasPrinter = true, hasDoc = true, outputPageCount = 3, pageRangeSpec = "abc", totalPages = 3))
+        assertEquals(false, MainActivity.canPrintDocument(hasPrinter = true, hasDoc = true, outputPageCount = 2, pageRangeSpec = "1-10", totalPages = 3))
+
+        // Missing printer or doc disables printing
+        assertEquals(false, MainActivity.canPrintDocument(hasPrinter = false, hasDoc = true, outputPageCount = 3, pageRangeSpec = "", totalPages = 3))
+        assertEquals(false, MainActivity.canPrintDocument(hasPrinter = true, hasDoc = false, outputPageCount = 3, pageRangeSpec = "", totalPages = 3))
+    }
 }

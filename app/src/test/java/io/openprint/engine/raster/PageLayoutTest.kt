@@ -37,11 +37,11 @@ class PageLayoutTest {
         assertEquals(emptyList<Int>(), PageRenderer.parsePageRange("0", 5))
         assertEquals(emptyList<Int>(), PageRenderer.parsePageRange("8-12", 5))
 
-        // Syntactically invalid specs fall back to all pages
-        assertEquals(listOf(0, 1, 2, 3), PageRenderer.parsePageRange("abc", 4))
-        assertEquals(listOf(0, 1, 2, 3), PageRenderer.parsePageRange("1-2-3", 4))
-        assertEquals(listOf(0, 1, 2, 3), PageRenderer.parsePageRange("-2", 4))
-        assertEquals(listOf(0, 1, 2, 3), PageRenderer.parsePageRange("1,", 4))
+        // Syntactically invalid specs return empty list (never silently print all pages)
+        assertEquals(emptyList<Int>(), PageRenderer.parsePageRange("abc", 4))
+        assertEquals(emptyList<Int>(), PageRenderer.parsePageRange("1-2-3", 4))
+        assertEquals(emptyList<Int>(), PageRenderer.parsePageRange("-2", 4))
+        assertEquals(emptyList<Int>(), PageRenderer.parsePageRange("1,", 4))
 
         assertTrue(PageRenderer.isValidPageRangeSpec("", 5))
         assertTrue(PageRenderer.isValidPageRangeSpec("1-3, 5, 8-6", 8))
