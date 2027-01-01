@@ -5470,12 +5470,10 @@ class MainActivity : ComponentActivity() {
         val isReduced = isReducedMotion()
         val haptic = LocalHapticFeedback.current
         val hasAdjustments = options.brightness != 0 || options.contrast != 0 || options.saturation != 0
-        val hasCustomMoreOptions = (options.paperSize != PaperSize.LETTER && options.paperSize != PaperSize.A4) ||
-            options.borderless ||
+        val hasCustomMoreOptions = options.borderless ||
             !options.fitToPage ||
             options.quality != PrintQuality.NORMAL ||
             options.mediaType != MediaType.PLAIN ||
-            options.orientation != PageOrientation.AUTO ||
             options.paperSource != PaperSource.AUTO ||
             hasAdjustments
         var moreOptionsExpanded by rememberSaveable { mutableStateOf(hasCustomMoreOptions) }
@@ -5630,7 +5628,53 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // 1. Color Mode
+                // 1. Paper Size & Orientation (primary print setup, always visible)
+                OptionStripLabel("Paper Size")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
+                ) {
+                    PaperSize.entries.forEach { size ->
+                        OptionChip(
+                            label = size.label,
+                            selected = options.paperSize == size,
+                            onClick = {
+                                if (size == PaperSize.CD_DVD) {
+                                    onChange(
+                                        options.copy(
+                                            paperSize = size,
+                                            mediaType = MediaType.CD_DVD,
+                                            paperSource = PaperSource.CD_TRAY,
+                                            duplexMode = DuplexMode.SIMPLEX
+                                        )
+                                    )
+                                } else if (options.paperSize == PaperSize.CD_DVD) {
+                                    onChange(
+                                        options.copy(
+                                            paperSize = size,
+                                            mediaType = if (options.mediaType == MediaType.CD_DVD) MediaType.PLAIN else options.mediaType,
+                                            paperSource = if (options.paperSource == PaperSource.CD_TRAY) PaperSource.AUTO else options.paperSource
+                                        )
+                                    )
+                                } else {
+                                    onChange(options.copy(paperSize = size))
+                                }
+                            }
+                        )
+                    }
+                }
+
+                OptionStripLabel("Orientation")
+                StudioSegmentedControl(
+                    items = PageOrientation.entries,
+                    selectedItem = options.orientation,
+                    onSelect = { onChange(options.copy(orientation = it)) },
+                    labelProvider = { it.label }
+                )
+
+                // 2. Color Mode
                 OptionStripLabel("Color")
                 val colorChoices = if (printer?.capabilities?.colorSupported == false) {
                     listOf(ColorMode.MONOCHROME)
@@ -5791,7 +5835,7 @@ class MainActivity : ComponentActivity() {
                             horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
                         ) {
                             Text(
-                                text = "More Options",
+                                text = "Advanced Options",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = c.inkPrimary
@@ -5810,7 +5854,7 @@ class MainActivity : ComponentActivity() {
                             else -> "Fill Sheet"
                         }
                         Text(
-                            text = "${options.paperSize.label} · ${options.mediaType.label} · $scalingSummary · ${options.quality.label}",
+                            text = "${options.mediaType.label} · ${options.paperSource.label} · $scalingSummary · ${options.quality.label}",
                             style = MaterialTheme.typography.labelSmall.tabular(),
                             color = c.inkMuted
                         )
@@ -5845,7 +5889,7 @@ class MainActivity : ComponentActivity() {
                         verticalArrangement = Arrangement.spacedBy(StudioSpacing.lg),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        // Section 1: Paper & Tray
+                        // Section 1: Media & Tray
                         Column(verticalArrangement = Arrangement.spacedBy(StudioSpacing.md)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -5853,53 +5897,15 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 StudioIcons.Document(tint = c.accentPressInk, size = 16.dp)
                                 Text(
-                                    text = "Paper & Tray",
+                                    text = "Media & Tray",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = c.inkPrimary
                                 )
                             }
 
-                            // Paper Size
-                            OptionStripLabel("Paper Size")
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
-                            ) {
-                                PaperSize.entries.forEach { size ->
-                                    OptionChip(
-                                        label = size.label,
-                                        selected = options.paperSize == size,
-                                        onClick = {
-                                            if (size == PaperSize.CD_DVD) {
-                                                onChange(
-                                                    options.copy(
-                                                        paperSize = size,
-                                                        mediaType = MediaType.CD_DVD,
-                                                        paperSource = PaperSource.CD_TRAY,
-                                                        duplexMode = DuplexMode.SIMPLEX
-                                                    )
-                                                )
-                                            } else if (options.paperSize == PaperSize.CD_DVD) {
-                                                onChange(
-                                                    options.copy(
-                                                        paperSize = size,
-                                                        mediaType = if (options.mediaType == MediaType.CD_DVD) MediaType.PLAIN else options.mediaType,
-                                                        paperSource = if (options.paperSource == PaperSource.CD_TRAY) PaperSource.AUTO else options.paperSource
-                                                    )
-                                                )
-                                            } else {
-                                                onChange(options.copy(paperSize = size))
-                                            }
-                                        }
-                                    )
-                                }
-                            }
-
                             // Paper Type
-                            OptionStripLabel("Paper Type (Media)")
+                            OptionStripLabel("Paper Type")
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -5928,8 +5934,8 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
 
-                            // Paper Source
-                            OptionStripLabel("Paper Source (Tray)")
+                            // Tray
+                            OptionStripLabel("Tray")
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -5948,7 +5954,7 @@ class MainActivity : ComponentActivity() {
 
                         HorizontalDivider(color = c.hairline.copy(alpha = 0.5f))
 
-                        // Section 2: Orientation & Margins
+                        // Section 2: Margins & Scaling
                         Column(verticalArrangement = Arrangement.spacedBy(StudioSpacing.md)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -5956,22 +5962,14 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 StudioIcons.Rotate(tint = c.accentPressInk, size = 16.dp)
                                 Text(
-                                    text = "Orientation & Margins",
+                                    text = "Margins & Scaling",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = c.inkPrimary
                                 )
                             }
 
-                            OptionStripLabel("Orientation")
-                            StudioSegmentedControl(
-                                items = PageOrientation.entries,
-                                selectedItem = options.orientation,
-                                onSelect = { onChange(options.copy(orientation = it)) },
-                                labelProvider = { it.label }
-                            )
-
-                            OptionStripLabel("Margins & Scaling")
+                            OptionStripLabel("Scaling")
                             val currentScaling = when {
                                 options.borderless -> ScalingMode.BORDERLESS
                                 options.fitToPage -> ScalingMode.FIT
