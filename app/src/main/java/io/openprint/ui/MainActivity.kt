@@ -2177,7 +2177,7 @@ class MainActivity : ComponentActivity() {
             }
 
             val maxSheetHeight = if (containerHeightPx > 0) {
-                val fraction = if (optionsExpanded) 0.62f else 1f
+                val fraction = if (optionsExpanded) 0.78f else 0.92f
                 with(density) { (containerHeightPx * fraction).toDp() }
             } else {
                 Dp.Unspecified
@@ -3321,7 +3321,7 @@ class MainActivity : ComponentActivity() {
 
                     AnimatedVisibility(
                         visible = !isSheetCollapsed,
-                        modifier = Modifier.then(if (optionsExpanded) Modifier.weight(1f, fill = false) else Modifier),
+                        modifier = Modifier.weight(1f, fill = false),
                         enter = if (isReduced) fadeIn(snap()) else fadeIn(tween(StudioMotion.StandardDurationMs, easing = StudioMotion.EaseOutExpo)) + expandVertically(StudioMotion.settleSpring()),
                         exit = if (isReduced) fadeOut(snap()) else fadeOut(tween(StudioMotion.QuickDurationMs)) + shrinkVertically(StudioMotion.settleSpring())
                     ) {
