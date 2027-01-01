@@ -43,6 +43,14 @@ class PageLayoutTest {
         assertEquals(emptyList<Int>(), PageRenderer.parsePageRange("-2", 4))
         assertEquals(emptyList<Int>(), PageRenderer.parsePageRange("1,", 4))
 
+        assertEquals(listOf(2, 3, 4), PageRenderer.parsePageRange("3-", 5))
+        assertEquals(listOf(0, 3, 4), PageRenderer.parsePageRange("1, 4-", 5))
+        assertEquals(emptyList<Int>(), PageRenderer.parsePageRange("6-", 5))
+        assertTrue(PageRenderer.isValidPageRangeSpec("3-", 5))
+        assertTrue(PageRenderer.isValidPageRangeSpec("1, 4-", 5))
+        assertFalse(PageRenderer.isValidPageRangeSpec("6-", 5))
+        assertFalse(PageRenderer.isValidPageRangeSpec("0-", 5))
+
         assertTrue(PageRenderer.isValidPageRangeSpec("", 5))
         assertTrue(PageRenderer.isValidPageRangeSpec("1-3, 5, 8-6", 8))
         assertFalse(PageRenderer.isValidPageRangeSpec("1-10", 5))

@@ -525,6 +525,7 @@ object PageRenderer {
     private sealed interface RangeToken {
         data class Single(val page: Int) : RangeToken
         data class Span(val start: Int, val end: Int) : RangeToken
+        data class OpenEnd(val start: Int) : RangeToken
     }
 
     private fun parseRangeTokens(spec: String): List<RangeToken>? {
@@ -540,15 +541,20 @@ object PageRenderer {
             } else {
                 if (dashIdx == 0 || token.indexOf('-', dashIdx + 1) >= 0) return null
                 val a = token.substring(0, dashIdx).trim().toIntOrNull() ?: return null
-                val b = token.substring(dashIdx + 1).trim().toIntOrNull() ?: return null
-                tokens += RangeToken.Span(a, b)
+                val endPart = token.substring(dashIdx + 1).trim()
+                if (endPart.isEmpty()) {
+                    tokens += RangeToken.OpenEnd(a)
+                } else {
+                    val b = endPart.toIntOrNull() ?: return null
+                    tokens += RangeToken.Span(a, b)
+                }
             }
         }
         return tokens
     }
 
     /**
-     * Parses a 1-based page range spec such as `"1-3, 5, 8-6"` into distinct, ordered 0-based
+     * Parses a 1-based page range spec such as `"1-3, 5, 8-6"` or open-ended `"4-"` into distinct, ordered 0-based
      * page indices within `0 until totalPages`. Blank specs return all pages (`0 until totalPages`),
      * while syntactically invalid specs or specs whose tokens are all outside `1..totalPages`
      * return an empty list.
@@ -580,6 +586,12 @@ object PageRenderer {
                         }
                     }
                 }
+                is RangeToken.OpenEnd -> {
+                    val lo = max(token.start, 1)
+                    if (lo <= totalPages) {
+                        for (p in lo..totalPages) selected.add(p - 1)
+                    }
+                }
             }
         }
         return selected.toList()
@@ -594,6 +606,7 @@ object PageRenderer {
             when (token) {
                 is RangeToken.Single -> token.page in 1..totalPages
                 is RangeToken.Span -> token.start in 1..totalPages && token.end in 1..totalPages
+                is RangeToken.OpenEnd -> token.start in 1..totalPages
             }
         }
     }
