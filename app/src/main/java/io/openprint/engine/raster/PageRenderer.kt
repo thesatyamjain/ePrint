@@ -55,8 +55,93 @@ object PageRenderer {
         val pageCount: Int,
         val displayName: String,
         val mimeType: String,
-        val stagedFile: File
+        val stagedFile: File,
+        val contentAspect: Float? = null
     )
+
+    /**
+     * Resolves [PageOrientation.AUTO] from the document's width/height ratio; explicit orientations win.
+     */
+    fun resolveOrientation(orientation: PageOrientation, contentAspect: Float?): PageOrientation {
+        if (orientation != PageOrientation.AUTO) return orientation
+        val aspect = contentAspect?.takeIf { it.isFinite() && it > 0f } ?: return PageOrientation.PORTRAIT
+        return if (aspect > 1.0f) PageOrientation.LANDSCAPE else PageOrientation.PORTRAIT
+    }
+
+    data class LayoutAwareness(
+        val suggestedMode: PageLayoutMode,
+        val disabledModes: Set<PageLayoutMode>,
+        val hint: String?
+    )
+
+    /**
+     * Recommends and gates layout modes based on document type, selected page count, and aspect ratio.
+     */
+    fun computeLayoutAwareness(
+        kind: SourceKind,
+        pageCount: Int,
+        contentAspect: Float?
+    ): LayoutAwareness {
+        val disabled = buildSet {
+            if (pageCount < 2) add(PageLayoutMode.TWO_UP)
+            if (pageCount < 3) add(PageLayoutMode.FOUR_UP)
+        }
+        val aspect = contentAspect?.takeIf { it.isFinite() && it > 0f }
+        val (suggested, reason) = when {
+            kind == SourceKind.IMAGE && aspect != null && aspect in 1.45f..1.75f ->
+                PageLayoutMode.ID_CARD_2IN1 to "Card ratio detected — try ID Card 2-in-1."
+            kind == SourceKind.IMAGE && aspect != null && aspect in 0.65f..0.88f ->
+                PageLayoutMode.PASSPORT_GRID to "Portrait photo ratio — try Passport Grid."
+            kind == SourceKind.PDF && pageCount == 2 && aspect != null && aspect in 1.40f..1.75f ->
+                PageLayoutMode.ID_CARD_2IN1 to "2 card-sized pages — try ID Card 2-in-1."
+            else -> PageLayoutMode.STANDARD to null
+        }
+        val hint = reason ?: when {
+            pageCount <= 1 -> "2-up and 4-up require multi-page documents."
+            pageCount == 2 -> "4-up requires 3 or more pages."
+            else -> null
+        }
+        return LayoutAwareness(
+            suggestedMode = suggested,
+            disabledModes = disabled,
+            hint = hint
+        )
+    }
+
+    /**
+     * Reads the first page's width/height ratio without allocating a full bitmap.
+     */
+    fun probeFirstPageAspect(info: DocumentInfo): Float? = runCatching {
+        when (info.kind) {
+            SourceKind.PDF -> ParcelFileDescriptor.open(info.stagedFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                PdfRenderer(pfd).use { renderer ->
+                    if (renderer.pageCount <= 0) return@runCatching null
+                    renderer.openPage(0).use { page ->
+                        if (page.height <= 0) null else page.width.toFloat() / page.height.toFloat()
+                    }
+                }
+            }
+            SourceKind.IMAGE -> {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(info.stagedFile.absolutePath, bounds)
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+                val exif = runCatching {
+                    ExifInterface(info.stagedFile.absolutePath).getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION,
+                        ExifInterface.ORIENTATION_NORMAL
+                    )
+                }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+                val swapped = exif == ExifInterface.ORIENTATION_ROTATE_90 ||
+                    exif == ExifInterface.ORIENTATION_ROTATE_270 ||
+                    exif == ExifInterface.ORIENTATION_TRANSPOSE ||
+                    exif == ExifInterface.ORIENTATION_TRANSVERSE
+                val w = if (swapped) bounds.outHeight else bounds.outWidth
+                val h = if (swapped) bounds.outWidth else bounds.outHeight
+                if (h <= 0) null else w.toFloat() / h.toFloat()
+            }
+            SourceKind.TEXT -> null
+        }
+    }.getOrNull()
 
     private const val STAGE_DIR_NAME = "openprint_staged"
     private const val TEXT_REF_WIDTH_PX = 1080
@@ -244,12 +329,16 @@ object PageRenderer {
         ParcelFileDescriptor.open(staged, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
             PdfRenderer(pfd).use { renderer ->
                 if (renderer.pageCount <= 0) error("PDF file contains no pages.")
+                val aspect = renderer.openPage(0).use { page ->
+                    if (page.height <= 0) null else page.width.toFloat() / page.height.toFloat()
+                }
                 return DocumentInfo(
                     kind = SourceKind.PDF,
                     pageCount = renderer.pageCount,
                     displayName = displayName,
                     mimeType = "application/pdf",
-                    stagedFile = staged
+                    stagedFile = staged,
+                    contentAspect = aspect
                 )
             }
         }
@@ -261,12 +350,26 @@ object PageRenderer {
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
             error("Unable to decode image '$displayName'.")
         }
+        val exif = runCatching {
+            ExifInterface(staged.absolutePath).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        val swapped = exif == ExifInterface.ORIENTATION_ROTATE_90 ||
+            exif == ExifInterface.ORIENTATION_ROTATE_270 ||
+            exif == ExifInterface.ORIENTATION_TRANSPOSE ||
+            exif == ExifInterface.ORIENTATION_TRANSVERSE
+        val w = if (swapped) bounds.outHeight else bounds.outWidth
+        val h = if (swapped) bounds.outWidth else bounds.outHeight
+        val aspect = if (h <= 0) null else w.toFloat() / h.toFloat()
         return DocumentInfo(
             kind = SourceKind.IMAGE,
             pageCount = 1,
             displayName = displayName,
             mimeType = rawMime?.takeIf { it.startsWith("image/") } ?: "image/jpeg",
-            stagedFile = staged
+            stagedFile = staged,
+            contentAspect = aspect
         )
     }
 
@@ -677,15 +780,16 @@ object PageRenderer {
         options: PrintJobOptions,
         maxEdgePx: Int? = null
     ): Bitmap? {
+        val effectiveOrientation = resolveOrientation(options.orientation, info.contentAspect)
         val (targetW, targetH) = effectivePixelSize(
             paperSize = options.paperSize,
             dpi = options.dpi,
-            orientation = options.orientation,
+            orientation = effectiveOrientation,
             maxEdgePx = maxEdgePx
         )
         if (targetW <= 0 || targetH <= 0) return null
         val fitInside = !options.borderless && options.fitToPage
-        val previewScale = targetW.toFloat() / options.paperSize.effectiveWidth(options.dpi, options.orientation).coerceAtLeast(1)
+        val previewScale = targetW.toFloat() / options.paperSize.effectiveWidth(options.dpi, effectiveOrientation).coerceAtLeast(1)
         val marginPx = if (!options.borderless && options.fitToPage) {
             (3.5f / 25.4f * options.dpi * previewScale).roundToInt()
         } else {
@@ -781,10 +885,11 @@ object PageRenderer {
             return renderPageBitmap(info, selectedPageIndices[outputPageIndex], options, previewCap)
         }
 
+        val effectiveOrientation = resolveOrientation(options.orientation, info.contentAspect)
         val (targetW, targetH) = effectivePixelSize(
             paperSize = options.paperSize,
             dpi = options.dpi,
-            orientation = options.orientation,
+            orientation = effectiveOrientation,
             maxEdgePx = if (maxEdgePx == Int.MAX_VALUE) null else maxEdgePx
         )
         if (targetW <= 0 || targetH <= 0) return null

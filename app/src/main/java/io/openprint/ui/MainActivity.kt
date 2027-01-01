@@ -1,4 +1,4 @@
-﻿package io.openprint.ui
+package io.openprint.ui
 
 import android.Manifest
 import android.content.Context
@@ -516,8 +516,8 @@ class MainActivity : ComponentActivity() {
             val outCount = PageRenderer.computeOutputPageCount(selectedCount, jobOptions.layoutMode)
             val summary = buildString {
                 append("$outCount p")
-                if (jobOptions.copies > 1) append(" Ã— ${jobOptions.copies}")
-                append(" Â· ${jobOptions.paperSize.name}")
+                if (jobOptions.copies > 1) append(" × ${jobOptions.copies}")
+                append(" · ${jobOptions.paperSize.name}")
             }
             val newJob = QueuedPrintJob(
                 id = nextQueueJobSeq.getAndIncrement(),
@@ -549,7 +549,7 @@ class MainActivity : ComponentActivity() {
                 secondaryIdBackBitmap = null,
                 status = QueuedJobStatus.QUEUED,
                 jobState = JobState.Idle,
-                pageSummary = "${bitmaps.size} p Â· ${clampedOptions.paperSize.name}"
+                pageSummary = "${bitmaps.size} p · ${clampedOptions.paperSize.name}"
             )
             printQueue = printQueue + newJob
         }
@@ -961,6 +961,24 @@ class MainActivity : ComponentActivity() {
 
         var isSheetCollapsed by rememberSaveable { mutableStateOf(false) }
 
+        val clearDocument: () -> Unit = {
+            val oldStaged = docInfo?.stagedFile
+            if (oldStaged != null && printQueue.none {
+                    (it.status == QueuedJobStatus.QUEUED || it.status == QueuedJobStatus.PRINTING) &&
+                        it.docInfo?.stagedFile == oldStaged
+                }
+            ) {
+                PageRenderer.cleanupStagedFile(oldStaged)
+            }
+            docInfo = null
+            docLoading = false
+            docError = null
+            previewPageIndex = 0
+            secondaryIdBackBitmap = null
+            lastLoadedPickSeq = null
+            onResetPick()
+        }
+
         val c = StudioPalette.current
         Scaffold(
             containerColor = c.paperCanvas,
@@ -977,7 +995,8 @@ class MainActivity : ComponentActivity() {
                         onOpenTools = { showToolsSheet = true },
                         onOpenSettings = {
                             startActivity(Intent(this@MainActivity, PrintSettingsActivity::class.java))
-                        }
+                        },
+                        onCloseDocument = if (docInfo != null) clearDocument else null
                     )
                 }
             },
@@ -1044,10 +1063,10 @@ class MainActivity : ComponentActivity() {
                             Text(
                                 if (isPowerClean) {
                                     "Sends a high-pressure ink flush to ${target.name}. " +
-                                        "Power Ink Flush consumes significantly more ink than standard cleaningâ€”use only for stubborn clogs."
+                                        "Power Ink Flush consumes significantly more ink than standard cleaning—use only for stubborn clogs."
                                 } else {
                                     "Sends a hardware head-cleaning cycle to ${target.name}. " +
-                                        "Cleaning uses a small amount of inkâ€”run a Nozzle Check afterward to verify."
+                                        "Cleaning uses a small amount of ink—run a Nozzle Check afterward to verify."
                                 }
                             )
                         },
@@ -1185,23 +1204,7 @@ class MainActivity : ComponentActivity() {
                                 val nextRot = (options.rotationDegrees + 90) % 360
                                 options = options.copy(rotationDegrees = nextRot)
                             },
-                            onClearDocument = {
-                                val oldStaged = docInfo?.stagedFile
-                                if (oldStaged != null && printQueue.none {
-                                        (it.status == QueuedJobStatus.QUEUED || it.status == QueuedJobStatus.PRINTING) &&
-                                            it.docInfo?.stagedFile == oldStaged
-                                    }
-                                ) {
-                                    PageRenderer.cleanupStagedFile(oldStaged)
-                                }
-                                docInfo = null
-                                docLoading = false
-                                docError = null
-                                previewPageIndex = 0
-                                secondaryIdBackBitmap = null
-                                lastLoadedPickSeq = null
-                                onResetPick()
-                            },
+                            onClearDocument = clearDocument,
                             onPrevPage = {
                                 if (previewPageIndex > 0) {
                                     previewPageIndex = clampPageIndex(previewPageIndex - 1, outputPageCount)
@@ -1376,7 +1379,8 @@ class MainActivity : ComponentActivity() {
         totalQueueCount: Int,
         onOpenQueue: () -> Unit,
         onOpenTools: () -> Unit,
-        onOpenSettings: () -> Unit
+        onOpenSettings: () -> Unit,
+        onCloseDocument: (() -> Unit)? = null
     ) {
         val c = StudioPalette.current
         Box(
@@ -1385,21 +1389,43 @@ class MainActivity : ComponentActivity() {
                 .statusBarsPadding()
                 .padding(horizontal = StudioSpacing.lg, vertical = StudioSpacing.sm)
         ) {
-            // Left floating circular pill: Tools & Wi-Fi
-            Surface(
-                shape = CircleShape,
-                color = c.sheetSurface.copy(alpha = 0.92f),
-                border = BorderStroke(1.dp, c.hairline),
-                shadowElevation = if (c.isDark) 0.dp else 2.dp,
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .semantics { contentDescription = "Tools & Wi-Fi" }
-                    .bouncyClickable(targetScale = 0.92f, role = Role.Button, onClick = onOpenTools)
+            // Left floating circular pills: Tools & Wi-Fi + Close Document (when loaded)
+            Row(
+                modifier = Modifier.align(Alignment.CenterStart),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    StudioIcons.Wifi(tint = c.inkPrimary, size = 18.dp)
+                Surface(
+                    shape = CircleShape,
+                    color = c.sheetSurface.copy(alpha = 0.92f),
+                    border = BorderStroke(1.dp, c.hairline),
+                    shadowElevation = if (c.isDark) 0.dp else 2.dp,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .semantics { contentDescription = "Tools & Wi-Fi" }
+                        .bouncyClickable(targetScale = 0.92f, role = Role.Button, onClick = onOpenTools)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        StudioIcons.Wifi(tint = c.inkPrimary, size = 18.dp)
+                    }
+                }
+                if (onCloseDocument != null) {
+                    Surface(
+                        shape = CircleShape,
+                        color = c.sheetSurface.copy(alpha = 0.92f),
+                        border = BorderStroke(1.dp, c.hairline),
+                        shadowElevation = if (c.isDark) 0.dp else 2.dp,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .semantics { contentDescription = "Clear document" }
+                            .bouncyClickable(targetScale = 0.92f, role = Role.Button, onClick = onCloseDocument)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            StudioIcons.Close(tint = c.inkPrimary, size = 16.dp)
+                        }
+                    }
                 }
             }
 
@@ -1413,7 +1439,7 @@ class MainActivity : ComponentActivity() {
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .padding(horizontal = 96.dp)
+                    .padding(horizontal = 104.dp)
             )
 
             // Right floating circular pills: Job Queue Manager + Settings
@@ -2160,18 +2186,19 @@ class MainActivity : ComponentActivity() {
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(
-                        top = StudioSpacing.md,
+                        top = StudioSpacing.xs,
                         bottom = if (stageHasContent) 0.dp else StudioSpacing.md
                     )
             ) {
                 Column(
                     modifier = Modifier.fillMaxSize(),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(StudioSpacing.md)
+                    verticalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .defaultMinSize(minHeight = 32.dp)
                             .padding(horizontal = StudioSpacing.lg)
                     ) {
                         val stageTitle = if (isScannerMode) {
@@ -2185,16 +2212,19 @@ class MainActivity : ComponentActivity() {
                         }
                         Text(
                             text = stageTitle,
-                            style = MaterialTheme.typography.titleLarge,
+                            style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = c.inkPrimary,
+                            textAlign = TextAlign.Center,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
+                                .fillMaxWidth()
                                 .align(Alignment.Center)
-                                .padding(horizontal = 64.dp)
+                                .padding(horizontal = if (isScannerMode && stageHasContent) 52.dp else 0.dp)
                                 .basicMarquee()
                         )
-                        if (stageHasContent) {
+                        if (isScannerMode && stageHasContent) {
                             Surface(
                                 shape = CircleShape,
                                 color = c.sheetSurface.copy(alpha = 0.92f),
@@ -2204,21 +2234,11 @@ class MainActivity : ComponentActivity() {
                                     .align(Alignment.CenterEnd)
                                     .size(44.dp)
                                     .clip(CircleShape)
-                                    .semantics {
-                                        contentDescription = if (isScannerMode) "Clear scanned pages" else "Clear document"
-                                    }
+                                    .semantics { contentDescription = "Clear scanned pages" }
                                     .bouncyClickable(
                                         targetScale = 0.92f,
                                         role = Role.Button,
-                                        onClick = {
-                                            if (isScannerMode) {
-                                                if (scanPages.isNotEmpty()) {
-                                                    showClearScanConfirm = true
-                                                }
-                                            } else {
-                                                onClearDocument()
-                                            }
-                                        }
+                                        onClick = { showClearScanConfirm = true }
                                     )
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -2895,7 +2915,7 @@ class MainActivity : ComponentActivity() {
                                         size = 16.dp
                                     )
                                     val previewPillLabel = if (scanPages.size > 1) {
-                                        "Preview Â· ${scanVerticalListState.firstVisibleItemIndex + 1}/${scanPages.size}"
+                                        "Preview · ${scanVerticalListState.firstVisibleItemIndex + 1}/${scanPages.size}"
                                     } else "Preview"
                                     Text(
                                         text = previewPillLabel,
@@ -3139,13 +3159,13 @@ class MainActivity : ComponentActivity() {
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     val deviceSub = when {
-                                        isSheetCollapsed && isScannerMode -> "Tap to expand controls Â· ${scanPages.size} scanned"
-                                        isSheetCollapsed -> "Tap to expand controls Â· ${outputPageCount}p"
-                                        isScannerMode && isDiscoveringScanners -> "Searching eSCL network scannersâ€¦"
-                                        isScannerMode && selectedScanner != null -> "${selectedScanner.host}:${selectedScanner.port} Â· ${selectedDpi} DPI"
-                                        isScannerMode -> "No scanner found Â· tap to add by IP"
-                                        isScanning -> "Scanning Wi-Fi, USB & Bluetoothâ€¦"
-                                        selectedPrinter != null -> "${selectedPrinter.transport.label} Â· ${selectedPrinter.host}"
+                                        isSheetCollapsed && isScannerMode -> "Tap to expand controls · ${scanPages.size} scanned"
+                                        isSheetCollapsed -> "Tap to expand controls · ${outputPageCount}p"
+                                        isScannerMode && isDiscoveringScanners -> "Searching eSCL network scanners…"
+                                        isScannerMode && selectedScanner != null -> "${selectedScanner.host}:${selectedScanner.port} · ${selectedDpi} DPI"
+                                        isScannerMode -> "No scanner found · tap to add by IP"
+                                        isScanning -> "Scanning Wi-Fi, USB & Bluetooth…"
+                                        selectedPrinter != null -> "${selectedPrinter.transport.label} · ${selectedPrinter.host}"
                                         else -> "No printers found · tap to retry or add"
                                     }
                                     Text(
@@ -3333,7 +3353,7 @@ class MainActivity : ComponentActivity() {
                                             size = 14.dp
                                         )
                                         Text(
-                                            text = if (activeDiscoveryRunning) "Scanningâ€¦" else "Refresh",
+                                            text = if (activeDiscoveryRunning) "Scanning…" else "Refresh",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = if (activeDiscoveryRunning) refreshTint else c.inkPrimary
                                         )
@@ -3560,7 +3580,7 @@ class MainActivity : ComponentActivity() {
                                                         overflow = TextOverflow.Ellipsis
                                                     )
                                                     Text(
-                                                        text = "${printer.transport.label} Â· ${printer.host}",
+                                                        text = "${printer.transport.label} · ${printer.host}",
                                                         style = MaterialTheme.typography.labelSmall.tabular(),
                                                         color = c.inkMuted
                                                     )
@@ -3959,7 +3979,7 @@ class MainActivity : ComponentActivity() {
                             // Bottom Pill CTA for Scanner Mode
                             val canScan = selectedScanner != null && !isScanningPage
                             val scanCtaLabel = when {
-                                isScanningPage -> "Scanningâ€¦"
+                                isScanningPage -> "Scanning…"
                                 selectedScanner == null -> "Waiting for a Scanner"
                                 else -> "Scan with ${selectedScanner.name}"
                             }
@@ -4111,7 +4131,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                                 Text(
-                                    text = "${options.copies}Ã—",
+                                    text = "${options.copies}×",
                                     style = MaterialTheme.typography.titleMedium.tabular(),
                                     fontWeight = FontWeight.SemiBold,
                                     color = c.inkPrimary,
@@ -4153,7 +4173,12 @@ class MainActivity : ComponentActivity() {
                                     color = c.inkMuted
                                 )
                                 Text(
-                                    text = "${options.paperSize.label} Â· ${options.orientation.label}",
+                                    text = if (options.orientation == PageOrientation.AUTO && docInfo?.contentAspect != null) {
+                                        val autoLabel = PageRenderer.resolveOrientation(options.orientation, docInfo.contentAspect).label
+                                        "${options.paperSize.label} · Auto ($autoLabel)"
+                                    } else {
+                                        "${options.paperSize.label} · ${options.orientation.label}"
+                                    },
                                     style = MaterialTheme.typography.bodySmall.tabular(),
                                     color = c.inkPrimary,
                                     fontWeight = FontWeight.Medium
@@ -4169,7 +4194,7 @@ class MainActivity : ComponentActivity() {
                                     color = c.inkMuted
                                 )
                                 Text(
-                                    text = "${options.layoutMode.label} Â· ${options.colorMode.label}",
+                                    text = "${options.layoutMode.label} · ${options.colorMode.label}",
                                     style = MaterialTheme.typography.bodySmall.tabular(),
                                     color = c.inkPrimary,
                                     fontWeight = FontWeight.Medium
@@ -4561,24 +4586,36 @@ class MainActivity : ComponentActivity() {
             }
 
             if (scaleAnim.value > 1.05f) {
-                Surface(
-                    shape = CircleShape,
-                    color = c.accentPress,
-                    shadowElevation = if (c.isDark) 0.dp else 4.dp,
+                val fg = if (c.isDark) c.paperCanvas else Color.White
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = StudioSpacing.lg, end = StudioSpacing.lg)
-                        .defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                        .padding(top = StudioSpacing.sm, end = StudioSpacing.md)
+                        .defaultMinSize(minWidth = StudioSpacing.MinTouchTarget, minHeight = StudioSpacing.MinTouchTarget)
                         .clip(CircleShape)
                         .bouncyClickable(targetScale = 0.95f, role = Role.Button, onClick = { resetZoom() })
                 ) {
-                    Text(
-                        text = "${String.format(java.util.Locale.US, "%.1f", scaleAnim.value)}Ã— Â· Reset",
-                        style = MaterialTheme.typography.labelSmall.tabular(),
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (c.isDark) c.paperCanvas else Color.White,
-                        modifier = Modifier.padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.sm)
-                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = c.accentPress,
+                        shadowElevation = if (c.isDark) 0.dp else 4.dp
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = StudioSpacing.md, vertical = 7.dp)
+                        ) {
+                            StudioIcons.Reset(tint = fg, size = 12.dp)
+                            Text(
+                                text = "${String.format(java.util.Locale.US, "%.1f", scaleAnim.value)}× · Reset",
+                                style = MaterialTheme.typography.labelSmall.tabular(),
+                                fontWeight = FontWeight.SemiBold,
+                                color = fg,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -4598,7 +4635,10 @@ class MainActivity : ComponentActivity() {
         modifier: Modifier = Modifier
     ) {
         val c = StudioPalette.current
-        val paperAspect = previewAspectRatio(options.paperSize, options.orientation)
+        val paperAspect = previewAspectRatio(
+            options.paperSize,
+            PageRenderer.resolveOrientation(options.orientation, docInfo.contentAspect)
+        )
         val neutralOptions = remember(options) {
             options.copy(brightness = 0, contrast = 0, saturation = 0)
         }
@@ -4774,7 +4814,10 @@ class MainActivity : ComponentActivity() {
         val c = StudioPalette.current
         val isReduced = isReducedMotion()
         val density = LocalDensity.current
-        val paperAspect = previewAspectRatio(options.paperSize, options.orientation)
+        val paperAspect = previewAspectRatio(
+            options.paperSize,
+            PageRenderer.resolveOrientation(options.orientation, docInfo.contentAspect)
+        )
         val neutralOptions = remember(options) {
             options.copy(brightness = 0, contrast = 0, saturation = 0)
         }
@@ -5109,7 +5152,7 @@ class MainActivity : ComponentActivity() {
                             .padding(8.dp)
                     ) {
                         Text(
-                            text = "${options.paperSize.label} Â· ${activePageIndex + 1}/$outputPageCount",
+                            text = "${options.paperSize.label} · ${activePageIndex + 1}/$outputPageCount",
                             style = MaterialTheme.typography.labelSmall.tabular(),
                             color = c.inkPrimary,
                             modifier = Modifier.padding(horizontal = StudioSpacing.sm, vertical = StudioSpacing.xs)
@@ -5514,7 +5557,7 @@ class MainActivity : ComponentActivity() {
                         }
                         OptionChip(
                             label = if (isCustom && options.pageRangeSpec.isNotBlank()) {
-                                if (options.pageRangeSpec.length > 8) "Range: ${options.pageRangeSpec.take(7)}â€¦" else "Range: ${options.pageRangeSpec}"
+                                if (options.pageRangeSpec.length > 8) "Range: ${options.pageRangeSpec.take(7)}…" else "Range: ${options.pageRangeSpec}"
                             } else {
                                 "Custom..."
                             },
@@ -5613,7 +5656,23 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                // 3. Layout
+                // 3. Layout (content-aware recommendations & gating)
+                val layoutAwareness by produceState<PageRenderer.LayoutAwareness?>(
+                    initialValue = null,
+                    key1 = docInfo,
+                    key2 = selectedPageCount
+                ) {
+                    value = docInfo?.let { info ->
+                        val aspect = info.contentAspect ?: withContext(Dispatchers.IO) {
+                            PageRenderer.probeFirstPageAspect(info)
+                        }
+                        PageRenderer.computeLayoutAwareness(
+                            kind = info.kind,
+                            pageCount = selectedPageCount.coerceAtLeast(1),
+                            contentAspect = aspect
+                        )
+                    }
+                }
                 OptionStripLabel("Layout")
                 Row(
                     modifier = Modifier
@@ -5622,12 +5681,52 @@ class MainActivity : ComponentActivity() {
                     horizontalArrangement = Arrangement.spacedBy(StudioSpacing.sm)
                 ) {
                     PageLayoutMode.entries.forEach { mode ->
+                        val modeEnabled = layoutAwareness == null ||
+                            mode !in layoutAwareness!!.disabledModes ||
+                            options.layoutMode == mode
                         OptionChip(
                             label = mode.label,
                             selected = options.layoutMode == mode,
+                            enabled = modeEnabled,
                             onClick = { onChange(options.copy(layoutMode = mode)) }
                         )
                     }
+                }
+                val awareness = layoutAwareness
+                if (awareness != null &&
+                    awareness.suggestedMode != PageLayoutMode.STANDARD &&
+                    awareness.suggestedMode != options.layoutMode &&
+                    awareness.hint != null
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = awareness.hint,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = c.inkMuted,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = { onChange(options.copy(layoutMode = awareness.suggestedMode)) },
+                            modifier = Modifier.defaultMinSize(minHeight = StudioSpacing.MinTouchTarget)
+                        ) {
+                            Text(
+                                text = "Use ${awareness.suggestedMode.label}",
+                                color = c.accentPressInk,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                } else if (awareness?.hint != null) {
+                    Text(
+                        text = awareness.hint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = c.inkMuted
+                    )
                 }
                 if (options.layoutMode == PageLayoutMode.ID_CARD_2IN1) {
                     Row(
@@ -5696,7 +5795,7 @@ class MainActivity : ComponentActivity() {
                             else -> "Fill Sheet"
                         }
                         Text(
-                            text = "${options.paperSize.label} Â· ${options.mediaType.label} Â· $scalingSummary Â· ${options.quality.label}",
+                            text = "${options.paperSize.label} · ${options.mediaType.label} · $scalingSummary · ${options.quality.label}",
                             style = MaterialTheme.typography.labelSmall.tabular(),
                             color = c.inkMuted
                         )
@@ -6072,8 +6171,8 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun OptionChip(label: String, selected: Boolean, onClick: () -> Unit) {
-        StudioChoiceChip(label = label, selected = selected, onClick = onClick)
+    private fun OptionChip(label: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+        StudioChoiceChip(label = label, selected = selected, enabled = enabled, onClick = onClick)
     }
 
     @Composable
@@ -6289,12 +6388,12 @@ class MainActivity : ComponentActivity() {
 
                     val headline = when (jobState) {
                         is JobState.Preparing -> activeJobTitle?.let { "Preparing $it" } ?: "Preparing document"
-                        is JobState.Sending -> "Sending Â· Page ${jobState.page}/${jobState.totalPages}"
+                        is JobState.Sending -> "Sending · Page ${jobState.page}/${jobState.totalPages}"
                         is JobState.PrinterProcessing -> {
                             val total = jobState.totalPages
                             if (total != null && total > 0) {
                                 val current = ((jobState.pagesCompleted ?: 0) + 1).coerceAtMost(total)
-                                "Printing Â· Page $current/$total"
+                                "Printing · Page $current/$total"
                             } else {
                                 activeJobTitle?.let { "Printing $it" } ?: "Printer is printing"
                             }
@@ -6310,7 +6409,7 @@ class MainActivity : ComponentActivity() {
                                 jobState.bytesSent > 0L -> formatBytes(jobState.bytesSent)
                                 else -> "Streaming"
                             }
-                            "$sizeNote Â· ${jobState.transportLabel}"
+                            "$sizeNote · ${jobState.transportLabel}"
                         }
                         is JobState.PrinterProcessing -> jobState.detail.ifBlank { "Data received. Feeding paper to output tray." }
                         else -> ""
@@ -6755,7 +6854,7 @@ class MainActivity : ComponentActivity() {
                                 color = c.inkPrimary
                             )
                             Text(
-                                text = "${activeJobs.size} active Â· ${queuedJobs.size} queued Â· ${finishedJobs.size} finished",
+                                text = "${activeJobs.size} active · ${queuedJobs.size} queued · ${finishedJobs.size} finished",
                                 style = MaterialTheme.typography.labelSmall.tabular(),
                                 color = c.inkMuted
                             )
@@ -6923,7 +7022,7 @@ class MainActivity : ComponentActivity() {
                                                         overflow = TextOverflow.Ellipsis
                                                     )
                                                     Text(
-                                                        text = "${item.printer.name} Â· ${item.pageSummary}",
+                                                        text = "${item.printer.name} · ${item.pageSummary}",
                                                         style = MaterialTheme.typography.labelSmall.tabular(),
                                                         color = c.inkMuted,
                                                         maxLines = 1,
@@ -7026,7 +7125,7 @@ class MainActivity : ComponentActivity() {
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                                 Text(
-                                                    text = "${item.printer.name} Â· ${item.pageSummary}",
+                                                    text = "${item.printer.name} · ${item.pageSummary}",
                                                     style = MaterialTheme.typography.labelSmall.tabular(),
                                                     color = c.inkMuted,
                                                     maxLines = 1,
@@ -7104,7 +7203,7 @@ class MainActivity : ComponentActivity() {
                                                 }
                                                 val subText = when (val st = item.jobState) {
                                                     is JobState.Failed -> st.message
-                                                    else -> "${item.printer.name} Â· ${item.pageSummary}"
+                                                    else -> "${item.printer.name} · ${item.pageSummary}"
                                                 }
                                                 Text(
                                                     text = subText,

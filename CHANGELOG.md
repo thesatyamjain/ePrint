@@ -4,6 +4,14 @@ All notable updates to **OpenPrint** are listed here in plain, easy-to-read lang
 
 ## [Unreleased]
 
+## [0.1.5] - 2027-01-01
+
+### Improvements & Fixes
+- Fixed garbled characters (`·`, `×`, `…`, `—`) across the print UI.
+- Improved Wi-Fi two-sided printing fallback for multi-page JPEG jobs in both the app and Android's print service.
+- Added content-aware orientation (`Auto` follows portrait/landscape documents) and layout suggestions/gating.
+- Moved the close document button into the top header and centered the document filename and Reset Zoom button.
+
 ## [0.1.0] - 2026-12-07
 
 ### What's New

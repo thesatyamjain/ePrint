@@ -1234,17 +1234,22 @@ fun StudioChoiceChip(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     val c = StudioPalette.current
     val isReduced = isReducedMotion()
     val containerColor by animateColorAsState(
-        targetValue = if (selected) c.accentPressSoft else c.paperCanvas,
+        targetValue = when {
+            !enabled -> c.matteWell
+            selected -> c.accentPressSoft
+            else -> c.paperCanvas
+        },
         animationSpec = if (isReduced) snap() else tween(StudioMotion.QuickDurationMs),
         label = "chip-bg"
     )
     val borderColor by animateColorAsState(
-        targetValue = if (selected) c.accentPress else c.hairline,
+        targetValue = if (selected && enabled) c.accentPress else c.hairline,
         animationSpec = if (isReduced) snap() else tween(StudioMotion.QuickDurationMs),
         label = "chip-border"
     )
@@ -1258,7 +1263,7 @@ fun StudioChoiceChip(
             .defaultMinSize(minWidth = StudioSpacing.MinTouchTarget, minHeight = StudioSpacing.MinTouchTarget)
             .clip(shape)
             .semantics { this.selected = selected }
-            .bouncyClickable(targetScale = 0.96f, role = Role.RadioButton, onClick = onClick)
+            .bouncyClickable(targetScale = 0.96f, enabled = enabled, role = Role.RadioButton, onClick = onClick)
     ) {
         Box(
             contentAlignment = Alignment.Center,
@@ -1268,7 +1273,11 @@ fun StudioChoiceChip(
                 text = label,
                 style = MaterialTheme.typography.labelMedium.tabular(),
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (selected) c.accentPressInk else c.inkPrimary,
+                color = when {
+                    !enabled -> c.inkMuted
+                    selected -> c.accentPressInk
+                    else -> c.inkPrimary
+                },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = StudioSpacing.md, vertical = StudioSpacing.sm)

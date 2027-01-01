@@ -348,18 +348,15 @@ object IppClient {
         }
     }
 
-    private fun submitCreateAndSendDocument(
+    private fun createJobWithFallback(
         printer: DiscoveredPrinter,
-        documentFormat: String,
         options: PrintJobOptions,
-        payloadLength: Long,
         preferredMajor: Int,
         preferredMinor: Int,
         maxCopies: Int,
         mediaNameOverride: String?,
-        supportedJobAttrs: Set<String>,
-        streamWriter: (java.io.OutputStream) -> Unit
-    ): PrintJobResult? {
+        supportedJobAttrs: Set<String>
+    ): Triple<IppCodec.IppResponse, Int, Int>? {
         var verMajor = preferredMajor
         var verMinor = preferredMinor
 
@@ -403,6 +400,30 @@ object IppClient {
         if (!createResp.isSuccess && createResp.statusCode in setOf(0x040B, 0x040E)) {
             createResp = callCreateJob(minimal = true) ?: return null
         }
+        return Triple(createResp, verMajor, verMinor)
+    }
+
+    private fun submitCreateAndSendDocument(
+        printer: DiscoveredPrinter,
+        documentFormat: String,
+        options: PrintJobOptions,
+        payloadLength: Long,
+        preferredMajor: Int,
+        preferredMinor: Int,
+        maxCopies: Int,
+        mediaNameOverride: String?,
+        supportedJobAttrs: Set<String>,
+        streamWriter: (java.io.OutputStream) -> Unit
+    ): PrintJobResult? {
+        val (createResp, verMajor, verMinor) = createJobWithFallback(
+            printer = printer,
+            options = options,
+            preferredMajor = preferredMajor,
+            preferredMinor = preferredMinor,
+            maxCopies = maxCopies,
+            mediaNameOverride = mediaNameOverride,
+            supportedJobAttrs = supportedJobAttrs
+        ) ?: return null
         if (!createResp.isSuccess) {
             return PrintJobResult(
                 success = false,
@@ -462,30 +483,22 @@ object IppClient {
         }
         val effectiveOptions = clampOptionsToCapabilities(options, caps)
         val prefers2 = caps?.prefersIpp2 ?: true
-        val verMajor = if (prefers2) 2 else 1
-        val verMinor = if (prefers2) 0 else 1
+        val preferredMajor = if (prefers2) 2 else 1
+        val preferredMinor = if (prefers2) 0 else 1
         val supportedAttrs = caps?.jobCreationAttributesSupported ?: emptySet()
         val maxCopies = caps?.maxCopies ?: 99
         val mediaName = effectiveOptions.paperSize.resolvePwgMediaName(caps?.mediaSupported)
 
-        val createBytes = IppCodec.buildCreateJobRequest(
-            requestId = nextRequestId.getAndIncrement(),
-            printerUri = printer.ippPrinterUri(),
-            options = effectiveOptions,
-            includeMedia = true,
-            includeColorAndSides = true,
-            includeSides = true,
-            versionMajor = verMajor,
-            versionMinor = verMinor,
-            supportedJobAttrs = supportedAttrs,
-            includeCopies = true,
-            maxCopies = maxCopies,
-            mediaNameOverride = mediaName,
-            includeFidelity = false
-        )
-        val createResp = runCatchingCancellable {
-            val respBytes = postIpp(printer, createBytes.size.toLong(), readTimeoutMs = 15_000) { it.write(createBytes) }
-            IppCodec.parseResponse(respBytes)
+        val (createResp, verMajor, verMinor) = runCatchingCancellable {
+            createJobWithFallback(
+                printer = printer,
+                options = effectiveOptions,
+                preferredMajor = preferredMajor,
+                preferredMinor = preferredMinor,
+                maxCopies = maxCopies,
+                mediaNameOverride = mediaName,
+                supportedJobAttrs = supportedAttrs
+            )
         }.getOrNull() ?: return@withContext null
 
         if (!createResp.isSuccess) return@withContext null

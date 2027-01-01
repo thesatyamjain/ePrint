@@ -162,10 +162,13 @@ object PrintCoordinator {
             if (chosenPlan == WirePlan.IPP_PDF) {
                 sendRawPdfOverIpp(activePrinter, docInfo, options, onState)
             } else {
+                val resolvedOptions = options.copy(
+                    orientation = PageRenderer.resolveOrientation(options.orientation, docInfo.contentAspect)
+                )
                 executeRasterPlan(
                     context = context,
                     printer = activePrinter,
-                    options = options,
+                    options = resolvedOptions,
                     plan = chosenPlan,
                     totalPages = outputCount,
                     onState = onState
@@ -1298,45 +1301,93 @@ object PrintCoordinator {
             }
 
             WirePlan.IPP_JPEG -> {
+                val stagedDuplexJpegs = if (options.duplexMode != DuplexMode.SIMPLEX) mutableListOf<File>() else null
                 var sentPages = 0
-                PageRenderer.renderPfdPagesToBitmaps(
-                    pfd = pfd,
-                    targetWidth = options.paperSize.pixelWidth(options.dpi),
-                    targetHeight = options.paperSize.pixelHeight(options.dpi),
-                    fitInside = !options.borderless && options.fitToPage
-                ) { idx, total, bmp ->
-                    if (isCombinedCancelled()) return@renderPfdPagesToBitmaps false
-                    onProgress(idx.toFloat() / total.coerceAtLeast(1), "Sending page ${idx + 1} of $total")
-                    val jpegBytes = PageRenderer.encodeBitmapToJpegBytes(bmp)
-                    val pageName = if (total > 1) "${options.jobName} (p${idx + 1}/$total)" else options.jobName
-                    val res = runBlocking {
-                        val runner = coroutineContext[Job]
-                        val handle = outerJob?.invokeOnCompletion { cause ->
-                            if (cause != null) {
-                                runner?.cancel(cause as? CancellationException ?: CancellationException("Cancelled", cause))
-                            }
+                try {
+                    PageRenderer.renderPfdPagesToBitmaps(
+                        pfd = pfd,
+                        targetWidth = options.paperSize.pixelWidth(options.dpi),
+                        targetHeight = options.paperSize.pixelHeight(options.dpi),
+                        fitInside = !options.borderless && options.fitToPage
+                    ) { idx, total, bmp ->
+                        if (isCombinedCancelled()) return@renderPfdPagesToBitmaps false
+                        val jpegBytes = PageRenderer.encodeBitmapToJpegBytes(bmp)
+                        if (stagedDuplexJpegs != null && total > 1) {
+                            val tmp = File.createTempFile("openprint_sys_jpg_${idx}_", ".jpg", context.cacheDir)
+                            tmp.writeBytes(jpegBytes)
+                            stagedDuplexJpegs += tmp
+                            onProgress((idx + 1).toFloat() / total.coerceAtLeast(1) * 0.45f, "Preparing page ${idx + 1} of $total")
+                            return@renderPfdPagesToBitmaps true
                         }
-                        try {
-                            IppClient.printDocument(
+                        onProgress(idx.toFloat() / total.coerceAtLeast(1), "Sending page ${idx + 1} of $total")
+                        val pageName = if (total > 1) "${options.jobName} (p${idx + 1}/$total)" else options.jobName
+                        val res = runBlocking {
+                            val runner = coroutineContext[Job]
+                            val handle = outerJob?.invokeOnCompletion { cause ->
+                                if (cause != null) {
+                                    runner?.cancel(cause as? CancellationException ?: CancellationException("Cancelled", cause))
+                                }
+                            }
+                            try {
+                                IppClient.printDocument(
+                                    printer = printer,
+                                    documentFormat = "image/jpeg",
+                                    options = options.copy(jobName = pageName),
+                                    payloadLength = jpegBytes.size.toLong()
+                                ) { out ->
+                                    streamBytesWithProgress(out, jpegBytes, isCombinedCancelled) {}
+                                }
+                            } finally {
+                                handle?.dispose()
+                            }
+                        }.getOrThrow()
+                        if (!res.success) error(res.statusMessage)
+                        sentPages++
+                        onProgress(sentPages.toFloat() / total.coerceAtLeast(1), "Sent page $sentPages of $total")
+                        true
+                    }
+                    if (isCombinedCancelled()) throw CancellationException("Cancelled")
+                    if (!stagedDuplexJpegs.isNullOrEmpty()) {
+                        val total = stagedDuplexJpegs.size
+                        val multiRes = IppClient.printMultiDocumentJpeg(
+                            printer = printer,
+                            pageCount = total,
+                            options = options,
+                            renderPageBytes = { pageIdx -> stagedDuplexJpegs[pageIdx].readBytes() },
+                            onPageProgress = { pageIdx, sent, totalBytes ->
+                                val pageFrac = if (totalBytes > 0L) sent.toFloat() / totalBytes else 1f
+                                val overall = (pageIdx + pageFrac) / total.coerceAtLeast(1)
+                                onProgress(0.45f + overall * 0.55f, "Sending page ${pageIdx + 1} of $total")
+                            }
+                        )
+                        if (multiRes != null) {
+                            val res = multiRes.getOrThrow()
+                            if (!res.success) error(res.statusMessage)
+                            onProgress(1f, res.statusMessage)
+                            return res.statusMessage
+                        }
+                        for ((idx, file) in stagedDuplexJpegs.withIndex()) {
+                            if (isCombinedCancelled()) throw CancellationException("Cancelled")
+                            val jpegBytes = file.readBytes()
+                            val pageName = "${options.jobName} (p${idx + 1}/$total)"
+                            val res = IppClient.printDocument(
                                 printer = printer,
                                 documentFormat = "image/jpeg",
                                 options = options.copy(jobName = pageName),
                                 payloadLength = jpegBytes.size.toLong()
                             ) { out ->
                                 streamBytesWithProgress(out, jpegBytes, isCombinedCancelled) {}
-                            }
-                        } finally {
-                            handle?.dispose()
+                            }.getOrThrow()
+                            if (!res.success) error(res.statusMessage)
+                            sentPages++
+                            onProgress(sentPages.toFloat() / total.coerceAtLeast(1), "Sent page $sentPages of $total")
                         }
-                    }.getOrThrow()
-                    if (!res.success) error(res.statusMessage)
-                    sentPages++
-                    onProgress(sentPages.toFloat() / total.coerceAtLeast(1), "Sent page $sentPages of $total")
-                    true
+                    }
+                    if (sentPages == 0) error("Document contains no printable pages")
+                    "Printed $sentPages page(s) via JPEG"
+                } finally {
+                    stagedDuplexJpegs?.forEach { it.delete() }
                 }
-                if (isCombinedCancelled()) throw CancellationException("Cancelled")
-                if (sentPages == 0) error("Document contains no printable pages")
-                "Printed $sentPages page(s) via JPEG"
             }
 
             WirePlan.RAW_9100_ESCPR, WirePlan.USB_ESCPR -> {
