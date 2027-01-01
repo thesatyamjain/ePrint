@@ -705,6 +705,32 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        // Re-sync preferred printer and default print setup when returning from Settings / Add Printers
+        LaunchedEffect(resumeTrigger) {
+            if (resumeTrigger <= 0) return@LaunchedEffect
+            val (storedId, storedHost, storedDefaults) = withContext(Dispatchers.IO) {
+                Triple(
+                    PrinterStore.getLastSelectedPrinterId(this@MainActivity),
+                    PrinterStore.getLastSelectedPrinterHost(this@MainActivity),
+                    PrinterStore.loadDefaultPrintOptions(this@MainActivity)
+                )
+            }
+            selectedPrinterId = storedId
+            selectedPrinterHost = storedHost
+            options = options.copy(
+                paperSize = storedDefaults.paperSize,
+                colorMode = storedDefaults.colorMode,
+                duplexMode = storedDefaults.duplexMode,
+                quality = storedDefaults.quality,
+                fitToPage = storedDefaults.fitToPage,
+                borderless = storedDefaults.borderless,
+                mediaType = storedDefaults.mediaType,
+                paperSource = storedDefaults.paperSource,
+                orientation = storedDefaults.orientation,
+                layoutMode = storedDefaults.layoutMode
+            )
+        }
+
         // Continuous LAN discovery stream (restarts on Refresh or return from AddPrinters/Settings)
         LaunchedEffect(scanSeed, resumeTrigger) {
             isScanning = true
@@ -916,7 +942,9 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        val selectedPrinter = printers.firstOrNull { it.id == selectedPrinterId } ?: printers.firstOrNull()
+        val selectedPrinter = printers.firstOrNull { it.id == selectedPrinterId }
+            ?: selectedPrinterHost?.let { h -> printers.firstOrNull { it.host == h } }
+            ?: printers.firstOrNull()
         LaunchedEffect(selectedPrinter?.id, selectedPrinter?.host, selectedPrinter?.name) {
             val p = selectedPrinter
             if (p != null) {
