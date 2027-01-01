@@ -23,6 +23,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -4889,27 +4890,27 @@ class MainActivity : ComponentActivity() {
         } else {
             val idleTransition = rememberInfiniteTransition(label = "printer_processing_pass")
             idleTransition.animateFloat(
-                initialValue = 0.08f,
-                targetValue = 0.92f,
+                initialValue = 0.12f,
+                targetValue = 0.88f,
                 animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 2200, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
+                    animation = tween(durationMillis = 2400, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse
                 ),
                 label = "printer_processing_y"
             ).value
         }
 
         val targetPassY = when (jobState) {
-            is JobState.Preparing -> 0.03f
-            is JobState.Sending -> jobState.progress.coerceIn(0.02f, 1f)
+            is JobState.Preparing -> 0.04f
+            is JobState.Sending -> (0.04f + jobState.progress.coerceIn(0f, 1f) * 0.24f)
             is JobState.PrinterProcessing -> {
                 val p = jobState.progress
                 val completed = jobState.pagesCompleted
                 val total = jobState.totalPages
                 when {
-                    p != null -> p.coerceIn(0.02f, 1f)
-                    completed != null && total != null && total > 0 ->
-                        (completed.toFloat() / total.toFloat()).coerceIn(0.05f, 1f)
+                    p != null && p > 0f -> (0.28f + p.coerceIn(0f, 1f) * 0.72f)
+                    completed != null && total != null && total > 0 && completed > 0 ->
+                        (0.28f + (completed.toFloat() / total.toFloat()).coerceIn(0f, 1f) * 0.72f)
                     else -> idlePassFraction
                 }
             }
@@ -4918,7 +4919,7 @@ class MainActivity : ComponentActivity() {
 
         val animatedPassY by animateFloatAsState(
             targetValue = targetPassY,
-            animationSpec = if (isReduced) snap() else tween(durationMillis = 180, easing = LinearEasing),
+            animationSpec = if (isReduced) snap() else tween(durationMillis = 240, easing = FastOutSlowInEasing),
             label = "print_head_y"
         )
 
@@ -4930,7 +4931,7 @@ class MainActivity : ComponentActivity() {
                 initialValue = 0.0f,
                 targetValue = 1.0f,
                 animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 620, easing = LinearEasing),
+                    animation = tween(durationMillis = 720, easing = FastOutSlowInEasing),
                     repeatMode = RepeatMode.Reverse
                 ),
                 label = "print_carriage_x"
@@ -5022,13 +5023,6 @@ class MainActivity : ComponentActivity() {
                 modifier = Modifier
                     .fillMaxHeight()
                     .aspectRatio(paperAspect, matchHeightConstraintsFirst = true)
-                    .graphicsLayer {
-                        if (!isReduced) {
-                            rotationX = 6f
-                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
-                            cameraDistance = 12f * density.density
-                        }
-                    }
                     .onSizeChanged {
                         sheetWidthPx = it.width
                         sheetHeightPx = it.height
@@ -5088,7 +5082,9 @@ class MainActivity : ComponentActivity() {
 
                     // Active metallic carriage guide rail + multi-part printhead + nozzle glow
                     if (sheetHeightPx > 0 && sheetWidthPx > 0) {
-                        val yPx = (sheetHeightPx * animatedPassY.coerceIn(0f, 1f))
+                        val passLineY = (sheetHeightPx * animatedPassY.coerceIn(0f, 1f))
+                            .coerceIn(0f, sheetHeightPx.toFloat())
+                        val yPx = (passLineY - carriageHeightPx / 2f)
                             .coerceIn(0f, (sheetHeightPx - carriageHeightPx).coerceAtLeast(0f))
                         val xTravelPx = (sheetWidthPx - carriageWidthPx).coerceAtLeast(0f)
 
