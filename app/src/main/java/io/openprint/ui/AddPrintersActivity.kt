@@ -141,8 +141,7 @@ class AddPrintersActivity : ComponentActivity() {
         IPPS("IPPS", "443 • TLS"),
         RAW_9100("Raw 9100", "ESC/P-R"),
         RAW_PCL("Raw 9100", "PCL5"),
-        RAW_PS("Raw 9100", "PostScript"),
-        LPR_LPD("LPR / LPD", "515")
+        RAW_PS("Raw 9100", "PostScript")
     }
 
     @OptIn(ExperimentalLayoutApi::class)
@@ -199,11 +198,6 @@ class AddPrintersActivity : ComponentActivity() {
                     portText = "9100"
                     resourcePath = ""
                 }
-                ProtocolOption.LPR_LPD -> {
-                    transport = PrinterTransport.RAW_ESCPR
-                    portText = "515"
-                    resourcePath = "raw"
-                }
             }
             diagnosticResult = null
         }
@@ -222,7 +216,7 @@ class AddPrintersActivity : ComponentActivity() {
             }
             hostError = null
             val validPort = validatePort(parsed.portText, parsed.transport) ?: return null
-            val cleanPath = normalizePath(parsed.resourcePath)
+            val cleanPath = normalizePath(parsed.resourcePath, parsed.transport)
             return Triple(cleanHost, validPort, cleanPath)
         }
 
@@ -307,7 +301,7 @@ class AddPrintersActivity : ComponentActivity() {
                                     transport = parsed.transport
                                     selectedProtocol = when (parsed.transport) {
                                         PrinterTransport.IPPS -> ProtocolOption.IPPS
-                                        PrinterTransport.RAW_ESCPR -> if (parsed.portText == "515") ProtocolOption.LPR_LPD else ProtocolOption.RAW_9100
+                                        PrinterTransport.RAW_ESCPR -> ProtocolOption.RAW_9100
                                         PrinterTransport.RAW_PCL -> ProtocolOption.RAW_PCL
                                         PrinterTransport.RAW_POSTSCRIPT -> ProtocolOption.RAW_PS
                                         else -> ProtocolOption.IPP_RECOMMENDED
@@ -380,16 +374,10 @@ class AddPrintersActivity : ComponentActivity() {
                                     diagnosticResult = null
                                 },
                                 label = {
-                                    Text(
-                                        if (selectedProtocol == ProtocolOption.LPR_LPD) "Queue / Service"
-                                        else "Printer Path"
-                                    )
+                                    Text("Printer Path")
                                 },
                                 placeholder = {
-                                    Text(
-                                        if (selectedProtocol == ProtocolOption.LPR_LPD) "raw or lp"
-                                        else "/ipp/print"
-                                    )
+                                    Text("/ipp/print")
                                 },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(
@@ -1072,9 +1060,18 @@ class AddPrintersActivity : ComponentActivity() {
             return parsed.takeIf { it in 1..65535 }
         }
 
-        internal fun normalizePath(rawPath: String): String {
+        internal fun normalizePath(
+            rawPath: String,
+            transport: PrinterTransport = PrinterTransport.IPP
+        ): String {
             val cleaned = rawPath.trim().replace('|', '/')
-            if (cleaned.isEmpty()) return "/ipp/print"
+            if (cleaned.isEmpty()) {
+                return if (transport == PrinterTransport.IPP || transport == PrinterTransport.IPPS) {
+                    "/ipp/print"
+                } else {
+                    ""
+                }
+            }
             return if (cleaned.startsWith("/")) cleaned else "/$cleaned"
         }
 

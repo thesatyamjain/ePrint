@@ -42,8 +42,66 @@ object UserFacingErrorFormatter {
         val msg = rawMessage.trim()
         val combined = "$msg ${throwable?.javaClass?.simpleName.orEmpty()} ${throwable?.cause?.message.orEmpty()}".trim()
 
-        // 1. HTTP 500 / Internal server error
-        if (combined.contains("500") || combined.contains("Internal Server Error", ignoreCase = true)) {
+        // 1. Connection Refused
+        if (combined.contains("Connection refused", ignoreCase = true) ||
+            combined.contains("ConnectException", ignoreCase = true)
+        ) {
+            val hostPart = extractHost(combined)
+            val atHost = if (hostPart != null) " at $hostPart" else ""
+            return UserFacingError(
+                title = "Cannot Connect to Printer",
+                explanation = "The device$atHost refused the network connection.",
+                actionHint = "Ensure the printer is powered ON, connected to your Wi-Fi, and that IPP/AirPrint is enabled in printer settings.",
+                technicalDetail = msg.ifBlank { throwable?.toString() }
+            )
+        }
+
+        // 2. Connection Timed Out
+        if (combined.contains("timeout", ignoreCase = true) ||
+            combined.contains("timed out", ignoreCase = true) ||
+            combined.contains("TimeoutException", ignoreCase = true)
+        ) {
+            val hostPart = extractHost(combined)
+            val atHost = if (hostPart != null) " at $hostPart" else ""
+            return UserFacingError(
+                title = "Connection Timed Out",
+                explanation = "The printer$atHost did not respond within the time limit.",
+                actionHint = "Make sure your phone and printer are connected to the exact same Wi-Fi network and the printer is awake (not in sleep mode).",
+                technicalDetail = msg.ifBlank { throwable?.toString() }
+            )
+        }
+
+        // 3. Unreachable Host / No route
+        if (combined.contains("No route to host", ignoreCase = true) ||
+            combined.contains("UnknownHostException", ignoreCase = true) ||
+            combined.contains("unreachable", ignoreCase = true) ||
+            combined.contains("Network is unreachable", ignoreCase = true)
+        ) {
+            val hostPart = extractHost(combined)
+            val atHost = if (hostPart != null) " at $hostPart" else ""
+            return UserFacingError(
+                title = "Printer Unreachable",
+                explanation = "Cannot find or reach the printer$atHost.",
+                actionHint = "Verify your phone's Wi-Fi is connected to the same network as the printer, and check the printer's IP address.",
+                technicalDetail = msg.ifBlank { throwable?.toString() }
+            )
+        }
+
+        // 4. Connection Closed / Broken Pipe / Connection Reset
+        if (combined.contains("Broken pipe", ignoreCase = true) ||
+            combined.contains("Connection reset", ignoreCase = true) ||
+            combined.contains("EOFException", ignoreCase = true)
+        ) {
+            return UserFacingError(
+                title = "Connection Interrupted",
+                explanation = "The printer closed the connection while receiving data.",
+                actionHint = "Restart the printer and verify Wi-Fi signal, or add the printer via Add Printer using Raw 9100.",
+                technicalDetail = msg.ifBlank { throwable?.toString() }
+            )
+        }
+
+        // 5. HTTP 500 / Internal server error
+        if (hasHttpCode(combined, 500) || combined.contains("Internal Server Error", ignoreCase = true)) {
             val hostPart = extractHost(combined)
             val atHost = if (hostPart != null) " at $hostPart" else ""
             return UserFacingError(
@@ -54,8 +112,8 @@ object UserFacingErrorFormatter {
             )
         }
 
-        // 2. HTTP 503 / Device busy / Retry-After
-        if (combined.contains("503") ||
+        // 6. HTTP 503 / Device busy / Retry-After
+        if (hasHttpCode(combined, 503) ||
             combined.contains("Service Unavailable", ignoreCase = true) ||
             combined.contains("Scanner busy", ignoreCase = true) ||
             combined.contains("Retry-After", ignoreCase = true)
@@ -70,8 +128,8 @@ object UserFacingErrorFormatter {
             )
         }
 
-        // 3. HTTP 400 / Bad Request / Unsupported attributes
-        if (combined.contains("400") || combined.contains("Bad Request", ignoreCase = true)) {
+        // 7. HTTP 400 / Bad Request / Unsupported attributes
+        if (hasHttpCode(combined, 400) || combined.contains("Bad Request", ignoreCase = true)) {
             return UserFacingError(
                 title = "Unsupported Print Settings (HTTP 400)",
                 explanation = "The printer did not accept the print settings (e.g. paper size, resolution, or format).",
@@ -80,8 +138,8 @@ object UserFacingErrorFormatter {
             )
         }
 
-        // 4. HTTP 404 / Not Found / eSCL NextDocument
-        if (combined.contains("404") || combined.contains("Not Found", ignoreCase = true)) {
+        // 8. HTTP 404 / Not Found / eSCL NextDocument
+        if (hasHttpCode(combined, 404) || combined.contains("Not Found", ignoreCase = true)) {
             val isNextDoc = combined.contains("NextDocument", ignoreCase = true)
             if (isNextDoc) {
                 return UserFacingError(
@@ -99,9 +157,9 @@ object UserFacingErrorFormatter {
             )
         }
 
-        // 5. HTTP 401 / 403 / Access Denied
-        if (combined.contains("401") ||
-            combined.contains("403") ||
+        // 9. HTTP 401 / 403 / Access Denied
+        if (hasHttpCode(combined, 401) ||
+            hasHttpCode(combined, 403) ||
             combined.contains("Forbidden", ignoreCase = true) ||
             combined.contains("Unauthorized", ignoreCase = true)
         ) {
@@ -109,64 +167,6 @@ object UserFacingErrorFormatter {
                 title = "Access Restricted",
                 explanation = "The printer requires an administrator password or restricted network permissions.",
                 actionHint = "Check access control or user authentication in the printer's web configuration page.",
-                technicalDetail = msg.ifBlank { throwable?.toString() }
-            )
-        }
-
-        // 6. Connection Refused
-        if (combined.contains("Connection refused", ignoreCase = true) ||
-            combined.contains("ConnectException", ignoreCase = true)
-        ) {
-            val hostPart = extractHost(combined)
-            val atHost = if (hostPart != null) " at $hostPart" else ""
-            return UserFacingError(
-                title = "Cannot Connect to Printer",
-                explanation = "The device$atHost refused the network connection.",
-                actionHint = "Ensure the printer is powered ON, connected to your Wi-Fi, and that IPP/AirPrint is enabled in printer settings.",
-                technicalDetail = msg.ifBlank { throwable?.toString() }
-            )
-        }
-
-        // 7. Connection Timed Out
-        if (combined.contains("timeout", ignoreCase = true) ||
-            combined.contains("timed out", ignoreCase = true) ||
-            combined.contains("TimeoutException", ignoreCase = true)
-        ) {
-            val hostPart = extractHost(combined)
-            val atHost = if (hostPart != null) " at $hostPart" else ""
-            return UserFacingError(
-                title = "Connection Timed Out",
-                explanation = "The printer$atHost did not respond within the time limit.",
-                actionHint = "Make sure your phone and printer are connected to the exact same Wi-Fi network and the printer is awake (not in sleep mode).",
-                technicalDetail = msg.ifBlank { throwable?.toString() }
-            )
-        }
-
-        // 8. Unreachable Host / No route
-        if (combined.contains("No route to host", ignoreCase = true) ||
-            combined.contains("UnknownHostException", ignoreCase = true) ||
-            combined.contains("unreachable", ignoreCase = true) ||
-            combined.contains("Network is unreachable", ignoreCase = true)
-        ) {
-            val hostPart = extractHost(combined)
-            val atHost = if (hostPart != null) " at $hostPart" else ""
-            return UserFacingError(
-                title = "Printer Unreachable",
-                explanation = "Cannot find or reach the printer$atHost.",
-                actionHint = "Verify your phone's Wi-Fi is connected to the same network as the printer, and check the printer's IP address.",
-                technicalDetail = msg.ifBlank { throwable?.toString() }
-            )
-        }
-
-        // 9. Connection Closed / Broken Pipe / Connection Reset
-        if (combined.contains("Broken pipe", ignoreCase = true) ||
-            combined.contains("Connection reset", ignoreCase = true) ||
-            combined.contains("EOFException", ignoreCase = true)
-        ) {
-            return UserFacingError(
-                title = "Connection Interrupted",
-                explanation = "The printer closed the connection while receiving data.",
-                actionHint = "Restart the printer and verify Wi-Fi signal, or add the printer via Add Printer using Raw 9100.",
                 technicalDetail = msg.ifBlank { throwable?.toString() }
             )
         }
@@ -241,10 +241,10 @@ object UserFacingErrorFormatter {
     fun fromJobState(state: JobState.Failed): UserFacingError {
         if (!state.userActionHint.isNullOrBlank()) {
             val title = when {
-                state.message.contains("500") || state.technicalDetail?.contains("500") == true -> "Printer Error (HTTP 500)"
-                state.message.contains("503") || state.technicalDetail?.contains("503") == true -> "Device Busy (HTTP 503)"
                 state.message.contains("timeout", ignoreCase = true) || state.technicalDetail?.contains("timeout", ignoreCase = true) == true -> "Connection Timed Out"
                 state.message.contains("unreachable", ignoreCase = true) || state.technicalDetail?.contains("unreachable", ignoreCase = true) == true -> "Printer Unreachable"
+                hasHttpCode(state.message, 500) || hasHttpCode(state.technicalDetail.orEmpty(), 500) -> "Printer Error (HTTP 500)"
+                hasHttpCode(state.message, 503) || hasHttpCode(state.technicalDetail.orEmpty(), 503) -> "Device Busy (HTTP 503)"
                 else -> "Print Job Failed"
             }
             return UserFacingError(
@@ -256,6 +256,9 @@ object UserFacingErrorFormatter {
         }
         return format(state.message, fallbackTitle = "Print Job Failed")
     }
+
+    private fun hasHttpCode(text: String, code: Int): Boolean =
+        Regex("""(?<![.#\d])$code(?![.\d]|ms\b)""", RegexOption.IGNORE_CASE).containsMatchIn(text)
 
     private fun extractHost(text: String): String? {
         val matcher = IP_REGEX.matcher(text)

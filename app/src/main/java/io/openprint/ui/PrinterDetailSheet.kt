@@ -112,7 +112,7 @@ fun PrinterDetailDialog(
     val caps = printer.capabilities
     val stateTone = when {
         caps?.state?.equals("stopped", ignoreCase = true) == true -> StudioBadgeTone.Alert
-        caps?.state?.equals("processing", ignoreCase = true) == true -> StudioBadgeTone.Accent
+        caps?.state?.equals("printing", ignoreCase = true) == true -> StudioBadgeTone.Accent
         else -> StudioBadgeTone.Ready
     }
 

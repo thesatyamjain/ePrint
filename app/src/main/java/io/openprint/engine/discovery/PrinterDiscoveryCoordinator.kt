@@ -31,13 +31,14 @@ import java.util.concurrent.ConcurrentHashMap
 object PrinterDiscoveryCoordinator {
 
     const val DISCOVERY_WINDOW_MS = 8_000L
+    private const val PROBE_RETRY_COOLDOWN_MS = 15_000L
 
     fun scanAll(context: Context): Flow<List<DiscoveredPrinter>> = channelFlow {
         val byHost = linkedMapOf<String, DiscoveredPrinter>()
-        val probedEndpoints = ConcurrentHashMap.newKeySet<String>()
+        val probedEndpoints = ConcurrentHashMap<String, Long>()
 
         fun emitMerged(candidate: DiscoveredPrinter) {
-            val mergeKey = if (candidate.isUsb || candidate.isBluetooth) candidate.id else candidate.host
+            val mergeKey = if (candidate.isUsb || candidate.isBluetooth) candidate.id else "${candidate.host}:${candidate.port}"
             val snapshot = synchronized(byHost) {
                 val existing = byHost[mergeKey]
                 val resolved = mergePrinter(existing, candidate)
@@ -133,12 +134,15 @@ object PrinterDiscoveryCoordinator {
     private fun CoroutineScope.enrichInBackground(
         printer: DiscoveredPrinter,
         snmpEnabled: Boolean,
-        probedEndpoints: MutableSet<String>,
+        probedEndpoints: ConcurrentHashMap<String, Long>,
         onUpdated: (DiscoveredPrinter) -> Unit
     ) {
         if (printer.isUsb || printer.isBluetooth) return
         val endpointKey = "${printer.host}:${printer.port}:${printer.transport.name}:${printer.normalizedPath()}"
-        if (!probedEndpoints.add(endpointKey)) return
+        val now = System.currentTimeMillis()
+        val prev = probedEndpoints[endpointKey]
+        if (prev != null && now - prev < PROBE_RETRY_COOLDOWN_MS) return
+        probedEndpoints[endpointKey] = now
 
         launch(Dispatchers.IO) {
             suspend fun withSnmpInkFallback(
@@ -162,9 +166,12 @@ object PrinterDiscoveryCoordinator {
                 )
             }
 
-            if (printer.transport == PrinterTransport.RAW_ESCPR) {
-                // Respect user's explicit Raw 9100 choice for Saved printers; only auto-upgrade mDNS _pdl-datastream.
-                if (printer.discoverySource == "Saved") {
+            if (printer.transport == PrinterTransport.RAW_ESCPR ||
+                printer.transport == PrinterTransport.RAW_PCL ||
+                printer.transport == PrinterTransport.RAW_POSTSCRIPT
+            ) {
+                // Never send HTTP/IPP probes to raw TCP 9100 PCL/PostScript printers or Saved RAW_ESCPR printers.
+                if (printer.discoverySource == "Saved" || printer.transport != PrinterTransport.RAW_ESCPR) {
                     val rawCaps = withSnmpInkFallback(printer, printer.capabilities)
                     if (rawCaps != null) {
                         onUpdated(printer.copy(capabilities = rawCaps))

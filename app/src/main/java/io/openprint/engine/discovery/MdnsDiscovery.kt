@@ -7,6 +7,7 @@ import android.net.wifi.WifiManager
 import io.openprint.engine.model.DiscoveredPrinter
 import io.openprint.engine.model.PrinterTransport
 import io.openprint.engine.scan.EsclScannerEndpoint
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
@@ -18,6 +19,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 
 /**
@@ -30,6 +32,8 @@ class MdnsDiscovery(context: Context) {
     private val appContext = context.applicationContext
     private val nsdManager = appContext.getSystemService(Context.NSD_SERVICE) as NsdManager
     private val wifiManager = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+    // Tracks the currently active NSD resolve callback so timed-out resolves do not trigger FAILURE_ALREADY_ACTIVE on API < 34.
+    private val inFlightResolve = AtomicReference<CompletableDeferred<Unit>?>(null)
 
     @Suppress("DEPRECATION")
     fun discoverPrinters(): Flow<DiscoveredPrinter> = discoverServices(
@@ -158,6 +162,11 @@ class MdnsDiscovery(context: Context) {
             }
         }
         if (activeListeners.isEmpty()) {
+            resolveQueue.close()
+            resolverJob.cancel()
+            if (multicastLock?.isHeld == true) {
+                runCatching { multicastLock.release() }
+            }
             close()
             return@callbackFlow
         }
@@ -176,24 +185,38 @@ class MdnsDiscovery(context: Context) {
     }
 
     @Suppress("DEPRECATION")
-    private suspend fun resolveNsdService(serviceInfo: NsdServiceInfo): NsdServiceInfo? =
-        withTimeoutOrNull(2500L) {
+    private suspend fun resolveNsdService(serviceInfo: NsdServiceInfo): NsdServiceInfo? {
+        inFlightResolve.get()?.let { pending ->
+            withTimeoutOrNull(500L) { pending.await() }
+        }
+        val done = CompletableDeferred<Unit>()
+        if (!inFlightResolve.compareAndSet(null, done)) {
+            return null
+        }
+        return withTimeoutOrNull(2500L) {
             suspendCancellableCoroutine { cont ->
                 runCatching {
                     nsdManager.resolveService(serviceInfo, object : NsdManager.ResolveListener {
                         override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {
+                            inFlightResolve.compareAndSet(done, null)
+                            done.complete(Unit)
                             if (cont.isActive) cont.resume(null)
                         }
 
                         override fun onServiceResolved(resolved: NsdServiceInfo) {
+                            inFlightResolve.compareAndSet(done, null)
+                            done.complete(Unit)
                             if (cont.isActive) cont.resume(resolved)
                         }
                     })
                 }.onFailure {
+                    inFlightResolve.compareAndSet(done, null)
+                    done.complete(Unit)
                     if (cont.isActive) cont.resume(null)
                 }
             }
         }
+    }
 
     private fun readTxtAttributes(info: NsdServiceInfo): Map<String, String> {
         val raw = runCatching { info.attributes }.getOrNull() ?: return emptyMap()

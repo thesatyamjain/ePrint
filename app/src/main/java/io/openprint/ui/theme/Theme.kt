@@ -316,9 +316,6 @@ val StudioDarkColorScheme: ColorScheme = darkColorScheme(
     onErrorContainer = StudioDarkColors.alertVenetian
 )
 
-val StudioColorScheme: ColorScheme get() = StudioLightColorScheme
-val DarkStudioColorScheme: ColorScheme get() = StudioDarkColorScheme
-
 private val StudioTypography = Typography(
     headlineLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,

@@ -245,24 +245,33 @@ object SnmpDiscovery {
             val addr = InetAddress.getByName(host)
             var nextReqId = (System.nanoTime() and 0x1FFFFFFF).toInt().coerceAtLeast(1)
             DatagramSocket().use { socket ->
-                socket.soTimeout = timeoutMs.coerceIn(250, 2000)
-                val colorants = walkIntIndexedSubtree(socket, addr, port, community, OID_PRT_COLORANT_VALUE_PREFIX) {
-                    nextReqId++
-                }.mapValues { it.value.trim() }
+                val clampedTimeout = timeoutMs.coerceIn(250, 2000)
+                socket.soTimeout = clampedTimeout
+                var timedOut = false
+                val colorants = walkIntIndexedSubtree(
+                    socket, addr, port, community, OID_PRT_COLORANT_VALUE_PREFIX,
+                    onTimeout = { timedOut = true }
+                ) { nextReqId++ }.mapValues { it.value.trim() }
+                if (timedOut) return@withContext emptyList()
                 val descs = if (colorants.isEmpty()) {
-                    walkIntIndexedSubtree(socket, addr, port, community, OID_PRT_SUPPLY_DESC_PREFIX) {
-                        nextReqId++
-                    }.mapValues { it.value.trim() }
+                    walkIntIndexedSubtree(
+                        socket, addr, port, community, OID_PRT_SUPPLY_DESC_PREFIX,
+                        onTimeout = { timedOut = true }
+                    ) { nextReqId++ }.mapValues { it.value.trim() }
                 } else {
                     emptyMap()
                 }
+                if (timedOut) return@withContext emptyList()
                 val names = if (colorants.isNotEmpty()) colorants else descs
-                val maxCaps = walkIntIndexedSubtree(socket, addr, port, community, OID_PRT_SUPPLY_MAX_PREFIX) {
-                    nextReqId++
-                }.mapNotNull { (idx, v) -> v.toIntOrNull()?.let { idx to it } }.toMap()
-                val levels = walkIntIndexedSubtree(socket, addr, port, community, OID_PRT_SUPPLY_LEVEL_PREFIX) {
-                    nextReqId++
-                }.mapNotNull { (idx, v) -> v.toIntOrNull()?.let { idx to it } }.toMap()
+                val maxCaps = walkIntIndexedSubtree(
+                    socket, addr, port, community, OID_PRT_SUPPLY_MAX_PREFIX,
+                    onTimeout = { timedOut = true }
+                ) { nextReqId++ }.mapNotNull { (idx, v) -> v.toIntOrNull()?.let { idx to it } }.toMap()
+                if (timedOut) return@withContext emptyList()
+                val levels = walkIntIndexedSubtree(
+                    socket, addr, port, community, OID_PRT_SUPPLY_LEVEL_PREFIX,
+                    onTimeout = { timedOut = true }
+                ) { nextReqId++ }.mapNotNull { (idx, v) -> v.toIntOrNull()?.let { idx to it } }.toMap()
 
                 parseInkSuppliesFromMib(names, maxCaps, levels)
             }
@@ -279,6 +288,7 @@ object SnmpDiscovery {
         port: Int,
         community: String,
         prefixOid: String,
+        onTimeout: (() -> Unit)? = null,
         nextId: () -> Int
     ): Map<Int, String> {
         val result = linkedMapOf<Int, String>()
@@ -290,12 +300,32 @@ object SnmpDiscovery {
             val reqId = nextId()
             val pkt = buildSnmpGetNextPacket(requestId = reqId, oids = listOf(currentOid), community = community, version = 0)
             socket.send(DatagramPacket(pkt, pkt.size, addr, port))
-            val respPkt = DatagramPacket(buf, buf.size)
-            val parsed = try {
-                socket.receive(respPkt)
-                parseSnmpGetResponse(respPkt.data, respPkt.length)
-            } catch (_: SocketTimeoutException) {
-                null
+            val deadline = System.currentTimeMillis() + socket.soTimeout.coerceAtLeast(1)
+            val parsed = run {
+                var matched: SnmpResponse? = null
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val remaining = deadline - System.currentTimeMillis()
+                    if (remaining <= 0L) {
+                        onTimeout?.invoke()
+                        break
+                    }
+                    socket.soTimeout = remaining.toInt().coerceAtLeast(1)
+                    val respPkt = DatagramPacket(buf, buf.size)
+                    val candidate = try {
+                        socket.receive(respPkt)
+                        if (respPkt.address != addr) continue
+                        parseSnmpGetResponse(respPkt.data, respPkt.length)
+                    } catch (_: SocketTimeoutException) {
+                        onTimeout?.invoke()
+                        break
+                    } ?: continue
+                    if (candidate.requestId == reqId) {
+                        matched = candidate
+                        break
+                    }
+                }
+                matched
             } ?: break
             if (parsed.errorStatus != 0) break
             val vb = parsed.varBinds.firstOrNull() ?: break

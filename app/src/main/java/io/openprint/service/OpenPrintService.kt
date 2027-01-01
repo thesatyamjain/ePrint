@@ -79,7 +79,7 @@ class OpenPrintService : PrintService() {
             val savedTarget = withContext(Dispatchers.IO) {
                 PrinterStore.loadManualPrinters(this@OpenPrintService)
                     .firstOrNull { it.id == printerId.localId }
-            }
+            } ?: parsePrinterIdFallback(printerId.localId)
             if (serviceDestroyed || printJob.isCancelled) return@launch
             if (savedTarget == null) {
                 printJob.fail("Printer is no longer available on the LAN")

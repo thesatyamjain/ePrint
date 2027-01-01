@@ -1,6 +1,7 @@
 package io.openprint.engine.raster
 
 import io.openprint.engine.model.DuplexMode
+import io.openprint.engine.model.PageOrientation
 import io.openprint.engine.model.PaperSize
 import io.openprint.engine.model.PrintJobOptions
 import java.io.ByteArrayOutputStream
@@ -20,6 +21,7 @@ object Pcl5Encoder {
         PaperSize.LEGAL -> 3
         PaperSize.A5 -> 25
         PaperSize.A4,
+        // PCL 5e defines no standard page-size codes for 4x6, 5x7, or disc media; fall back to A4 (26).
         PaperSize.PHOTO_4X6,
         PaperSize.PHOTO_5X7,
         PaperSize.CD_DVD -> 26
@@ -36,7 +38,8 @@ object Pcl5Encoder {
         sb.append("\u001B&l").append(pclPaperCode(options.paperSize)).append('A')
         sb.append("\u001B&l").append(options.copies.coerceIn(1, 99)).append('X')
         sb.append("\u001B&l").append(duplexCode).append('S')
-        sb.append("\u001B&l0O") // Portrait raster orientation
+        val orientationCode = if (options.orientation == PageOrientation.LANDSCAPE) 1 else 0
+        sb.append("\u001B&l").append(orientationCode).append('O') // Logical page orientation (0=portrait, 1=landscape)
         sb.append("\u001B*t").append(PCL_DEFAULT_DPI).append('R')
         out.write(sb.toString().toByteArray(StandardCharsets.US_ASCII))
     }

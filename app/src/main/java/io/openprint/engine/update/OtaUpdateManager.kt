@@ -10,6 +10,8 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import io.openprint.BuildConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
@@ -156,6 +158,7 @@ object OtaUpdateManager {
                 conn.inputStream.use { input ->
                     FileOutputStream(tempFile).use { output ->
                         while (true) {
+                            currentCoroutineContext().ensureActive()
                             val read = input.read(buf)
                             if (read < 0) break
                             totalRead += read
@@ -173,6 +176,9 @@ object OtaUpdateManager {
                         output.flush()
                     }
                 }
+            } catch (t: Throwable) {
+                tempFile.delete()
+                throw t
             } finally {
                 conn?.disconnect()
             }
@@ -307,7 +313,7 @@ object OtaUpdateManager {
     internal fun isNewerVersion(remoteVersion: String, currentVersion: String): Boolean {
         val remote = parseSemVer(remoteVersion) ?: return false
         val current = parseSemVer(currentVersion) ?: return false
-        for (i in 0..2) {
+        for (i in 0..3) {
             if (remote[i] != current[i]) return remote[i] > current[i]
         }
         return false
@@ -323,11 +329,13 @@ object OtaUpdateManager {
         if (clean.isBlank()) return null
         val parts = clean.split('.')
         if (parts.isEmpty() || parts.size > 4) return null
-        val major = parts.getOrNull(0)?.toIntOrNull() ?: return null
-        val minor = parts.getOrNull(1)?.toIntOrNull() ?: 0
-        val patch = parts.getOrNull(2)?.toIntOrNull() ?: 0
-        if (major < 0 || minor < 0 || patch < 0) return null
-        return intArrayOf(major, minor, patch)
+        val parsed = IntArray(4)
+        for (i in parts.indices) {
+            val seg = parts[i].toIntOrNull() ?: return null
+            if (seg < 0) return null
+            parsed[i] = seg
+        }
+        return parsed
     }
 
     internal fun isTrustedHttpsUrl(rawUrl: String): Boolean {
@@ -472,7 +480,12 @@ object OtaUpdateManager {
                 setRequestProperty("Accept", accept)
                 setRequestProperty("User-Agent", "OpenPrint-Android/${BuildConfig.VERSION_NAME}")
             }
-            val code = conn.responseCode
+            val code = try {
+                conn.responseCode
+            } catch (t: Throwable) {
+                conn.disconnect()
+                throw t
+            }
             if (code in listOf(301, 302, 303, 307, 308)) {
                 val location = conn.getHeaderField("Location")
                 conn.disconnect()

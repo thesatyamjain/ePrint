@@ -113,9 +113,26 @@ object BluetoothEscposTransport {
                 }
             }, "bt-rfcomm-connect").apply { isDaemon = true }
             connectThread.start()
-            if (!connectLatch.await(10_000L, TimeUnit.MILLISECONDS)) {
-                runCatching { sock.close() }
-                throw IOException("Bluetooth connection timed out for ${printer.name}")
+            val deadline = System.currentTimeMillis() + 10_000L
+            while (true) {
+                if (Thread.currentThread().isInterrupted) {
+                    runCatching { sock.close() }
+                    throw IOException("Bluetooth connection cancelled for ${printer.name}")
+                }
+                val remaining = deadline - System.currentTimeMillis()
+                if (remaining <= 0L) {
+                    runCatching { sock.close() }
+                    throw IOException("Bluetooth connection timed out for ${printer.name}")
+                }
+                val waitMs = remaining.coerceAtMost(150L)
+                val connected = try {
+                    connectLatch.await(waitMs, TimeUnit.MILLISECONDS)
+                } catch (ie: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    runCatching { sock.close() }
+                    throw IOException("Bluetooth connection cancelled for ${printer.name}", ie)
+                }
+                if (connected) break
             }
             connectError?.let { err ->
                 throw (err as? IOException ?: IOException(err.message ?: "Bluetooth connect failed", err))

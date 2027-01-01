@@ -160,9 +160,14 @@ object IppCodec {
                 requestId == other.requestId &&
                 attributes == other.attributes &&
                 unsupportedAttributes == other.unsupportedAttributes &&
+                jobAttributeGroups == other.jobAttributeGroups &&
                 trailingData.contentEquals(other.trailingData)
 
-        override fun hashCode(): Int = 31 * requestId + attributes.hashCode()
+        override fun hashCode(): Int {
+            var result = 31 * requestId + attributes.hashCode()
+            result = 31 * result + jobAttributeGroups.hashCode()
+            return result
+        }
     }
 
     fun buildGetPrinterAttributesRequest(

@@ -255,6 +255,8 @@ object IppClient {
 
             if (result != null && !result.success && result.statusCode == 0x040B) {
                 if (useMajor == 1) triedMinimalIpp11PrintJob = true
+                val keepSides = effectiveOptions.duplexMode != DuplexMode.SIMPLEX &&
+                    printer.capabilities?.supportsSides(effectiveOptions.duplexMode.ippValue) != false
                 try {
                     result = submitPrintOnce(
                         printer = printer,
@@ -264,8 +266,8 @@ object IppClient {
                         versionMajor = useMajor,
                         versionMinor = useMinor,
                         includeMedia = false,
-                        includeColorAndSides = effectiveOptions.duplexMode != DuplexMode.SIMPLEX &&
-                            printer.capabilities?.supportsSides(effectiveOptions.duplexMode.ippValue) != false,
+                        includeColorAndSides = false,
+                        includeSides = keepSides,
                         includeCopies = effectiveOptions.copies > 1,
                         maxCopies = maxCopies,
                         mediaNameOverride = null,
@@ -446,11 +448,22 @@ object IppClient {
             versionMinor = verMinor
         )
         val totalLen = if (payloadLength >= 0L) sendHeader.size.toLong() + payloadLength else -1L
-        val sendBytes = postIpp(printer, totalLen, readTimeoutMs = 60_000) { out ->
-            out.write(sendHeader)
-            streamWriter(out)
+        val sendBytes = try {
+            postIpp(printer, totalLen, readTimeoutMs = 60_000) { out ->
+                out.write(sendHeader)
+                streamWriter(out)
+            }
+        } catch (t: Throwable) {
+            runCatching { cancelJobOnce(printer, jobId, verMajor, verMinor) }
+            throw t
         }
-        val sendResp = IppCodec.parseResponse(sendBytes) ?: error("Invalid IPP Send-Document response")
+        val sendResp = IppCodec.parseResponse(sendBytes) ?: run {
+            runCatching { cancelJobOnce(printer, jobId, verMajor, verMinor) }
+            error("Invalid IPP Send-Document response")
+        }
+        if (!sendResp.isSuccess) {
+            runCatching { cancelJobOnce(printer, jobId, verMajor, verMinor) }
+        }
         val resolvedJobId = sendResp.firstInt("job-id") ?: jobId
         val jobState = sendResp.firstInt("job-state")
         val msg = sendResp.firstString("status-message")
@@ -518,21 +531,29 @@ object IppClient {
                     versionMajor = verMajor,
                     versionMinor = verMinor
                 )
-                val sendBytes = postIpp(printer, sendHeader.size.toLong() + totalBytes, readTimeoutMs = 60_000) { out ->
-                    out.write(sendHeader)
-                    var sent = 0L
-                    var offset = 0
-                    val chunk = 16 * 1024
-                    while (offset < jpegBytes.size) {
-                        val len = minOf(chunk, jpegBytes.size - offset)
-                        out.write(jpegBytes, offset, len)
-                        offset += len
-                        sent += len
-                        onPageProgress(pageIdx, sent, totalBytes)
+                val sendBytes = try {
+                    postIpp(printer, sendHeader.size.toLong() + totalBytes, readTimeoutMs = 60_000) { out ->
+                        out.write(sendHeader)
+                        var sent = 0L
+                        var offset = 0
+                        val chunk = 16 * 1024
+                        while (offset < jpegBytes.size) {
+                            val len = minOf(chunk, jpegBytes.size - offset)
+                            out.write(jpegBytes, offset, len)
+                            offset += len
+                            sent += len
+                            onPageProgress(pageIdx, sent, totalBytes)
+                        }
+                        out.flush()
                     }
-                    out.flush()
+                } catch (t: Throwable) {
+                    runCatching { cancelJobOnce(printer, jobId, verMajor, verMinor) }
+                    throw t
                 }
-                val sendResp = IppCodec.parseResponse(sendBytes) ?: error("Invalid IPP Send-Document response")
+                val sendResp = IppCodec.parseResponse(sendBytes) ?: run {
+                    runCatching { cancelJobOnce(printer, jobId, verMajor, verMinor) }
+                    error("Invalid IPP Send-Document response")
+                }
                 val resolvedJobId = sendResp.firstInt("job-id") ?: jobId
                 val msg = sendResp.firstString("status-message")
                     ?: if (sendResp.isSuccess) "Accepted (job #$resolvedJobId)" else "IPP error 0x${sendResp.statusCode.toString(16)}"
@@ -543,7 +564,10 @@ object IppClient {
                     statusMessage = msg,
                     jobState = sendResp.firstInt("job-state")
                 )
-                if (!sendResp.isSuccess) break
+                if (!sendResp.isSuccess) {
+                    runCatching { cancelJobOnce(printer, jobId, verMajor, verMinor) }
+                    break
+                }
             }
             lastRes ?: error("No pages sent")
         }

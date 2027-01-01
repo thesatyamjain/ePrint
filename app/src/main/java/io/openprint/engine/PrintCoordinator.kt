@@ -39,7 +39,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.io.BufferedOutputStream
 import java.io.File
@@ -70,6 +69,14 @@ object PrintCoordinator {
         USB_PCL("USB OTG (PCL5)"),
         USB_PS("USB OTG (PostScript)"),
         BT_ESCPOS("Bluetooth (ESC/POS)")
+    }
+
+    private class PartialJobException(message: String, cause: Throwable) : IllegalStateException(message, cause)
+
+    private fun allocatePixelBuffer(width: Int, height: Int): IntArray {
+        val count = width.toLong() * height.toLong()
+        require(count in 1..Int.MAX_VALUE) { "Pixel buffer dimensions overflow: ${width}x$height" }
+        return IntArray(count.toInt())
     }
 
     private data class ResolvedTarget(
@@ -172,14 +179,21 @@ object PrintCoordinator {
                     plan = chosenPlan,
                     totalPages = outputCount,
                     onState = onState
-                ) { outIdx, opts, _, _ ->
-                    PageRenderer.renderComposedPageBitmap(
+                ) { outIdx, opts, targetW, targetH ->
+                    val bmp = PageRenderer.renderComposedPageBitmap(
                         info = docInfo,
                         selectedPageIndices = selectedIndices,
                         outputPageIndex = outIdx,
                         options = opts,
                         secondaryIdBackBitmap = secondaryIdBackBitmap
-                    )
+                    ) ?: return@executeRasterPlan null
+                    if (bmp.width == targetW && bmp.height == targetH) {
+                        bmp
+                    } else {
+                        val scaled = Bitmap.createScaledBitmap(bmp, targetW, targetH, true)
+                        if (scaled !== bmp) bmp.recycle()
+                        scaled
+                    }
                 }
             }
         }
@@ -315,6 +329,8 @@ object PrintCoordinator {
             err
         }
 
+        if (lastErr is PartialJobException) throw lastErr
+
         if (initialPlan == WirePlan.IPP_PDF) {
             val preferJpegFirst = !preferMultiPageJob && caps != null && !caps.supportsPwgRaster && caps.supportsJpeg
             val preferUrfFirst = preferMultiPageJob && caps != null && !caps.supportsPwgRaster && caps.supportsUrf
@@ -366,6 +382,8 @@ object PrintCoordinator {
                 err
             }
         }
+
+        if (lastErr is PartialJobException) throw lastErr
 
         val isLocalPlan = initialPlan in setOf(WirePlan.USB_ESCPR, WirePlan.USB_PCL, WirePlan.USB_PS, WirePlan.BT_ESCPOS)
         if (!isLocalPlan && allowFallback && preferredTransport == null && WirePlan.RAW_9100_ESCPR !in tried) {
@@ -584,33 +602,14 @@ object PrintCoordinator {
 
             WirePlan.IPP_URF -> {
                 val clamped = IppClient.clampOptionsToCapabilities(options, printer.capabilities)
-                val urfOptions = clamped.copy(dpi = clamped.dpi.coerceAtMost(300))
-                val targetW = urfOptions.paperSize.effectiveWidth(urfOptions.dpi, urfOptions.orientation)
-                val targetH = urfOptions.paperSize.effectiveHeight(urfOptions.dpi, urfOptions.orientation)
-                val pixels = IntArray(targetW * targetH)
+                val baseUrfOptions = clamped.copy(dpi = clamped.dpi.coerceAtMost(300))
                 val urfFile = File.createTempFile("openprint_urf_", ".bin", context.cacheDir)
                 try {
-                    BufferedOutputStream(FileOutputStream(urfFile), 32768).use { fOut ->
-                        UrfEncoder.writeStreamHeader(fOut, totalPages)
-                        for (pageIdx in 0 until totalPages) {
-                            currentCoroutineContext().ensureActive()
-                            onState(
-                                JobState.Sending(
-                                    page = pageIdx + 1,
-                                    totalPages = totalPages,
-                                    progress = (pageIdx.toFloat() / totalPages.coerceAtLeast(1)) * 0.45f,
-                                    transportLabel = "Rasterizing ${plan.label}"
-                                )
-                            )
-                            val bmp = renderPage(pageIdx, urfOptions, targetW, targetH)
-                                ?: error("Failed to render page ${pageIdx + 1}")
-                            try {
-                                bmp.getPixels(pixels, 0, targetW, 0, 0, targetW, targetH)
-                            } finally {
-                                bmp.recycle()
-                            }
-                            UrfEncoder.writePage(fOut, targetW, targetH, pixels, urfOptions)
-                        }
+                    val urfOptions = try {
+                        writeStagedUrfFile(urfFile, baseUrfOptions, totalPages, plan, onState, renderPage)
+                    } catch (oom: OutOfMemoryError) {
+                        if (baseUrfOptions.dpi <= 150) throw oom
+                        writeStagedUrfFile(urfFile, baseUrfOptions.copy(dpi = 150), totalPages, plan, onState, renderPage)
                     }
                     val totalBytes = urfFile.length()
                     val res = IppClient.printDocument(
@@ -708,28 +707,40 @@ object PrintCoordinator {
                     val totalBytes = jpegBytes.size.toLong()
                     val pageName = if (totalPages > 1) "${options.jobName} (p${pageIdx + 1}/$totalPages)" else options.jobName
                     val pageOpts = options.copy(jobName = pageName)
-                    val res = IppClient.printDocument(
-                        printer = printer,
-                        documentFormat = "image/jpeg",
-                        options = pageOpts,
-                        payloadLength = totalBytes
-                    ) { out ->
-                        streamBytesWithProgress(out, jpegBytes, isJobCancelled) { sent ->
-                            val pageFrac = if (totalBytes > 0L) sent.toFloat() / totalBytes else 1f
-                            val overallFrac = (pageIdx + pageFrac) / totalPages.coerceAtLeast(1)
-                            onState(
-                                JobState.Sending(
-                                    page = pageIdx + 1,
-                                    totalPages = totalPages,
-                                    progress = overallFrac.coerceIn(0f, 1f),
-                                    bytesSent = sent,
-                                    totalBytes = totalBytes,
-                                    transportLabel = plan.label
+                    val res = try {
+                        IppClient.printDocument(
+                            printer = printer,
+                            documentFormat = "image/jpeg",
+                            options = pageOpts,
+                            payloadLength = totalBytes
+                        ) { out ->
+                            streamBytesWithProgress(out, jpegBytes, isJobCancelled) { sent ->
+                                val pageFrac = if (totalBytes > 0L) sent.toFloat() / totalBytes else 1f
+                                val overallFrac = (pageIdx + pageFrac) / totalPages.coerceAtLeast(1)
+                                onState(
+                                    JobState.Sending(
+                                        page = pageIdx + 1,
+                                        totalPages = totalPages,
+                                        progress = overallFrac.coerceIn(0f, 1f),
+                                        bytesSent = sent,
+                                        totalBytes = totalBytes,
+                                        transportLabel = plan.label
+                                    )
                                 )
-                            )
+                            }
+                        }.getOrThrow()
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (err: Throwable) {
+                        if (pageIdx > 0) throw PartialJobException(err.message ?: "Page ${pageIdx + 1} failed", err)
+                        throw err
+                    }
+                    if (!res.success) {
+                        if (pageIdx > 0) {
+                            throw PartialJobException(res.statusMessage, IllegalStateException(res.statusMessage))
                         }
-                    }.getOrThrow()
-                    if (!res.success) error(res.statusMessage)
+                        error(res.statusMessage)
+                    }
                     lastRes = res
                 }
                 if (lastRes != null) {
@@ -747,10 +758,17 @@ object PrintCoordinator {
                     }
                 }
                 val clamped = IppClient.clampOptionsToCapabilities(options, printer.capabilities)
-                val escprOptions = clamped.copy(dpi = EscprEncoder.ESCPR_BASE_DPI)
-                val targetW = escprOptions.paperSize.effectiveWidth(escprOptions.dpi, escprOptions.orientation)
-                val targetH = escprOptions.paperSize.effectiveHeight(escprOptions.dpi, escprOptions.orientation)
-                val pixels = IntArray(targetW * targetH)
+                var escprOptions = clamped.copy(dpi = EscprEncoder.ESCPR_BASE_DPI)
+                var targetW = escprOptions.paperSize.effectiveWidth(escprOptions.dpi, escprOptions.orientation)
+                var targetH = escprOptions.paperSize.effectiveHeight(escprOptions.dpi, escprOptions.orientation)
+                val pixels = try {
+                    allocatePixelBuffer(targetW, targetH)
+                } catch (_: OutOfMemoryError) {
+                    escprOptions = clamped.copy(dpi = 180)
+                    targetW = escprOptions.paperSize.effectiveWidth(escprOptions.dpi, escprOptions.orientation)
+                    targetH = escprOptions.paperSize.effectiveHeight(escprOptions.dpi, escprOptions.orientation)
+                    allocatePixelBuffer(targetW, targetH)
+                }
                 val isColor = escprOptions.colorMode == ColorMode.COLOR
 
                 withContext(Dispatchers.IO) {
@@ -808,14 +826,14 @@ object PrintCoordinator {
                     }
                 }
                 val clamped = IppClient.clampOptionsToCapabilities(options, printer.capabilities)
-                val targetDpi = when (plan) {
+                var targetDpi = when (plan) {
                     WirePlan.BT_ESCPOS -> EscposEncoder.THERMAL_DPI
                     WirePlan.RAW_9100_PCL, WirePlan.USB_PCL -> Pcl5Encoder.PCL_DEFAULT_DPI
                     else -> PostScriptEncoder.PS_DEFAULT_DPI
                 }
-                val effectiveOptions = clamped.copy(dpi = targetDpi)
-                val targetW: Int
-                val targetH: Int
+                var effectiveOptions = clamped.copy(dpi = targetDpi)
+                var targetW: Int
+                var targetH: Int
                 if (plan == WirePlan.BT_ESCPOS) {
                     targetW = if (effectiveOptions.paperSize == PaperSize.A5) {
                         EscposEncoder.WIDTH_58MM_PX
@@ -829,49 +847,64 @@ object PrintCoordinator {
                     targetW = effectiveOptions.paperSize.effectiveWidth(targetDpi, effectiveOptions.orientation)
                     targetH = effectiveOptions.paperSize.effectiveHeight(targetDpi, effectiveOptions.orientation)
                 }
-                val pixels = IntArray(targetW * targetH)
+                val pixels = try {
+                    allocatePixelBuffer(targetW, targetH)
+                } catch (oom: OutOfMemoryError) {
+                    if (plan == WirePlan.BT_ESCPOS || targetDpi <= 150) throw oom
+                    targetDpi = 150
+                    effectiveOptions = clamped.copy(dpi = targetDpi)
+                    targetW = effectiveOptions.paperSize.effectiveWidth(targetDpi, effectiveOptions.orientation)
+                    targetH = effectiveOptions.paperSize.effectiveHeight(targetDpi, effectiveOptions.orientation)
+                    allocatePixelBuffer(targetW, targetH)
+                }
 
                 withContext(Dispatchers.IO) {
                     val outerContext = currentCoroutineContext()
                     withEscprOutputStream(context, printer, plan) { baseOut ->
                         val countingOut = CountingOutputStream(baseOut)
+                        val copyCount = if (plan == WirePlan.BT_ESCPOS) effectiveOptions.copies.coerceIn(1, 99) else 1
                         when (plan) {
                             WirePlan.BT_ESCPOS -> EscposEncoder.writeInit(countingOut)
                             WirePlan.RAW_9100_PCL, WirePlan.USB_PCL -> Pcl5Encoder.writeJobHeader(countingOut, effectiveOptions)
                             else -> PostScriptEncoder.writeJobHeader(countingOut, effectiveOptions, totalPages)
                         }
-                        for (pageIdx in 0 until totalPages) {
-                            outerContext.ensureActive()
-                            onState(
-                                JobState.Sending(
-                                    page = pageIdx + 1,
-                                    totalPages = totalPages,
-                                    progress = pageIdx.toFloat() / totalPages.coerceAtLeast(1),
-                                    bytesSent = countingOut.bytesWritten,
-                                    transportLabel = plan.label
+                        for (copyIdx in 0 until copyCount) {
+                            for (pageIdx in 0 until totalPages) {
+                                outerContext.ensureActive()
+                                onState(
+                                    JobState.Sending(
+                                        page = pageIdx + 1,
+                                        totalPages = totalPages,
+                                        progress = pageIdx.toFloat() / totalPages.coerceAtLeast(1),
+                                        bytesSent = countingOut.bytesWritten,
+                                        transportLabel = plan.label
+                                    )
                                 )
-                            )
-                            val bmp = renderPage(pageIdx, effectiveOptions, targetW, targetH)
-                                ?: error("Failed to render page ${pageIdx + 1}")
-                            try {
-                                bmp.getPixels(pixels, 0, targetW, 0, 0, targetW, targetH)
-                            } finally {
-                                bmp.recycle()
-                            }
-                            when (plan) {
-                                WirePlan.BT_ESCPOS -> EscposEncoder.writeRasterImage(countingOut, targetW, targetH, pixels)
-                                WirePlan.RAW_9100_PCL, WirePlan.USB_PCL -> Pcl5Encoder.writePageRaster(countingOut, targetW, targetH, pixels)
-                                else -> PostScriptEncoder.writePageRaster(countingOut, pageIdx + 1, targetW, targetH, pixels, effectiveOptions)
-                            }
-                            onState(
-                                JobState.Sending(
-                                    page = pageIdx + 1,
-                                    totalPages = totalPages,
-                                    progress = (pageIdx + 1).toFloat() / totalPages.coerceAtLeast(1),
-                                    bytesSent = countingOut.bytesWritten,
-                                    transportLabel = plan.label
+                                val bmp = renderPage(pageIdx, effectiveOptions, targetW, targetH)
+                                    ?: error("Failed to render page ${pageIdx + 1}")
+                                try {
+                                    bmp.getPixels(pixels, 0, targetW, 0, 0, targetW, targetH)
+                                } finally {
+                                    bmp.recycle()
+                                }
+                                when (plan) {
+                                    WirePlan.BT_ESCPOS -> EscposEncoder.writeRasterImage(countingOut, targetW, targetH, pixels)
+                                    WirePlan.RAW_9100_PCL, WirePlan.USB_PCL -> Pcl5Encoder.writePageRaster(countingOut, targetW, targetH, pixels)
+                                    else -> PostScriptEncoder.writePageRaster(countingOut, pageIdx + 1, targetW, targetH, pixels, effectiveOptions)
+                                }
+                                onState(
+                                    JobState.Sending(
+                                        page = pageIdx + 1,
+                                        totalPages = totalPages,
+                                        progress = (pageIdx + 1).toFloat() / totalPages.coerceAtLeast(1),
+                                        bytesSent = countingOut.bytesWritten,
+                                        transportLabel = plan.label
+                                    )
                                 )
-                            )
+                            }
+                            if (plan == WirePlan.BT_ESCPOS && copyIdx < copyCount - 1) {
+                                EscposEncoder.writeFeedAndCut(countingOut)
+                            }
                         }
                         when (plan) {
                             WirePlan.BT_ESCPOS -> EscposEncoder.writeFeedAndCut(countingOut)
@@ -884,6 +917,43 @@ object PrintCoordinator {
                 onState(JobState.Completed("Sent $totalPages page(s) via ${plan.label}"))
             }
         }
+    }
+
+    private suspend fun writeStagedUrfFile(
+        urfFile: File,
+        options: PrintJobOptions,
+        totalPages: Int,
+        plan: WirePlan,
+        onState: (JobState) -> Unit,
+        renderPage: (pageIndex: Int, effectiveOptions: PrintJobOptions, targetW: Int, targetH: Int) -> Bitmap?
+    ): PrintJobOptions {
+        val targetW = options.paperSize.effectiveWidth(options.dpi, options.orientation)
+        val targetH = options.paperSize.effectiveHeight(options.dpi, options.orientation)
+        val pixels = allocatePixelBuffer(targetW, targetH)
+        BufferedOutputStream(FileOutputStream(urfFile), 32768).use { fOut ->
+            UrfEncoder.writeStreamHeader(fOut, totalPages)
+            for (pageIdx in 0 until totalPages) {
+                currentCoroutineContext().ensureActive()
+                onState(
+                    JobState.Sending(
+                        page = pageIdx + 1,
+                        totalPages = totalPages,
+                        progress = (pageIdx.toFloat() / totalPages.coerceAtLeast(1)) * 0.45f,
+                        transportLabel = "Rasterizing ${plan.label}"
+                    )
+                )
+                val bmp = renderPage(pageIdx, options, targetW, targetH)
+                    ?: error("Failed to render page ${pageIdx + 1}")
+                try {
+                    bmp.getPixels(pixels, 0, targetW, 0, 0, targetW, targetH)
+                } finally {
+                    bmp.recycle()
+                }
+                UrfEncoder.writePage(fOut, targetW, targetH, pixels, options)
+            }
+            fOut.flush()
+        }
+        return options
     }
 
     private suspend fun writeStagedPwgFile(
@@ -1007,7 +1077,7 @@ object PrintCoordinator {
             val status = statusRes.getOrNull()
             if (status == null) {
                 val err = statusRes.exceptionOrNull()
-                if (attempt == 0 || (err is IppClient.IppStatusException && err.ippStatus == 0x0406)) {
+                if (err is IppClient.IppStatusException && err.ippStatus in setOf(0x0406, 0x0407)) {
                     // Printer lacks Get-Job-Attributes or already purged the finished job.
                     onState(JobState.Completed(submitResult.statusMessage))
                     return
@@ -1301,7 +1371,7 @@ object PrintCoordinator {
             }
 
             WirePlan.IPP_JPEG -> {
-                val stagedDuplexJpegs = if (options.duplexMode != DuplexMode.SIMPLEX) mutableListOf<File>() else null
+                val stagedJpegs = mutableListOf<File>()
                 var sentPages = 0
                 try {
                     PageRenderer.renderPfdPagesToBitmaps(
@@ -1312,48 +1382,21 @@ object PrintCoordinator {
                     ) { idx, total, bmp ->
                         if (isCombinedCancelled()) return@renderPfdPagesToBitmaps false
                         val jpegBytes = PageRenderer.encodeBitmapToJpegBytes(bmp)
-                        if (stagedDuplexJpegs != null && total > 1) {
-                            val tmp = File.createTempFile("openprint_sys_jpg_${idx}_", ".jpg", context.cacheDir)
-                            tmp.writeBytes(jpegBytes)
-                            stagedDuplexJpegs += tmp
-                            onProgress((idx + 1).toFloat() / total.coerceAtLeast(1) * 0.45f, "Preparing page ${idx + 1} of $total")
-                            return@renderPfdPagesToBitmaps true
-                        }
-                        onProgress(idx.toFloat() / total.coerceAtLeast(1), "Sending page ${idx + 1} of $total")
-                        val pageName = if (total > 1) "${options.jobName} (p${idx + 1}/$total)" else options.jobName
-                        val res = runBlocking {
-                            val runner = coroutineContext[Job]
-                            val handle = outerJob?.invokeOnCompletion { cause ->
-                                if (cause != null) {
-                                    runner?.cancel(cause as? CancellationException ?: CancellationException("Cancelled", cause))
-                                }
-                            }
-                            try {
-                                IppClient.printDocument(
-                                    printer = printer,
-                                    documentFormat = "image/jpeg",
-                                    options = options.copy(jobName = pageName),
-                                    payloadLength = jpegBytes.size.toLong()
-                                ) { out ->
-                                    streamBytesWithProgress(out, jpegBytes, isCombinedCancelled) {}
-                                }
-                            } finally {
-                                handle?.dispose()
-                            }
-                        }.getOrThrow()
-                        if (!res.success) error(res.statusMessage)
-                        sentPages++
-                        onProgress(sentPages.toFloat() / total.coerceAtLeast(1), "Sent page $sentPages of $total")
+                        val tmp = File.createTempFile("openprint_sys_jpg_${idx}_", ".jpg", context.cacheDir)
+                        tmp.writeBytes(jpegBytes)
+                        stagedJpegs += tmp
+                        onProgress((idx + 1).toFloat() / total.coerceAtLeast(1) * 0.45f, "Preparing page ${idx + 1} of $total")
                         true
                     }
                     if (isCombinedCancelled()) throw CancellationException("Cancelled")
-                    if (!stagedDuplexJpegs.isNullOrEmpty()) {
-                        val total = stagedDuplexJpegs.size
+                    if (stagedJpegs.isEmpty()) error("Document contains no printable pages")
+                    val total = stagedJpegs.size
+                    if (options.duplexMode != DuplexMode.SIMPLEX && total > 1) {
                         val multiRes = IppClient.printMultiDocumentJpeg(
                             printer = printer,
                             pageCount = total,
                             options = options,
-                            renderPageBytes = { pageIdx -> stagedDuplexJpegs[pageIdx].readBytes() },
+                            renderPageBytes = { pageIdx -> stagedJpegs[pageIdx].readBytes() },
                             onPageProgress = { pageIdx, sent, totalBytes ->
                                 val pageFrac = if (totalBytes > 0L) sent.toFloat() / totalBytes else 1f
                                 val overall = (pageIdx + pageFrac) / total.coerceAtLeast(1)
@@ -1366,11 +1409,13 @@ object PrintCoordinator {
                             onProgress(1f, res.statusMessage)
                             return res.statusMessage
                         }
-                        for ((idx, file) in stagedDuplexJpegs.withIndex()) {
-                            if (isCombinedCancelled()) throw CancellationException("Cancelled")
-                            val jpegBytes = file.readBytes()
-                            val pageName = "${options.jobName} (p${idx + 1}/$total)"
-                            val res = IppClient.printDocument(
+                    }
+                    for ((idx, file) in stagedJpegs.withIndex()) {
+                        if (isCombinedCancelled()) throw CancellationException("Cancelled")
+                        val jpegBytes = file.readBytes()
+                        val pageName = if (total > 1) "${options.jobName} (p${idx + 1}/$total)" else options.jobName
+                        val res = try {
+                            IppClient.printDocument(
                                 printer = printer,
                                 documentFormat = "image/jpeg",
                                 options = options.copy(jobName = pageName),
@@ -1378,15 +1423,24 @@ object PrintCoordinator {
                             ) { out ->
                                 streamBytesWithProgress(out, jpegBytes, isCombinedCancelled) {}
                             }.getOrThrow()
-                            if (!res.success) error(res.statusMessage)
-                            sentPages++
-                            onProgress(sentPages.toFloat() / total.coerceAtLeast(1), "Sent page $sentPages of $total")
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (err: Throwable) {
+                            if (idx > 0) throw PartialJobException(err.message ?: "Page ${idx + 1} failed", err)
+                            throw err
                         }
+                        if (!res.success) {
+                            if (idx > 0) {
+                                throw PartialJobException(res.statusMessage, IllegalStateException(res.statusMessage))
+                            }
+                            error(res.statusMessage)
+                        }
+                        sentPages++
+                        onProgress(0.45f + sentPages.toFloat() / total.coerceAtLeast(1) * 0.55f, "Sent page $sentPages of $total")
                     }
-                    if (sentPages == 0) error("Document contains no printable pages")
                     "Printed $sentPages page(s) via JPEG"
                 } finally {
-                    stagedDuplexJpegs?.forEach { it.delete() }
+                    stagedJpegs.forEach { it.delete() }
                 }
             }
 
@@ -1397,10 +1451,17 @@ object PrintCoordinator {
                     }
                 }
                 val clamped = IppClient.clampOptionsToCapabilities(options, printer.capabilities)
-                val escprOptions = clamped.copy(dpi = EscprEncoder.ESCPR_BASE_DPI)
-                val targetW = escprOptions.paperSize.pixelWidth(escprOptions.dpi)
-                val targetH = escprOptions.paperSize.pixelHeight(escprOptions.dpi)
-                val pixels = IntArray(targetW * targetH)
+                var escprOptions = clamped.copy(dpi = EscprEncoder.ESCPR_BASE_DPI)
+                var targetW = escprOptions.paperSize.pixelWidth(escprOptions.dpi)
+                var targetH = escprOptions.paperSize.pixelHeight(escprOptions.dpi)
+                val pixels = try {
+                    allocatePixelBuffer(targetW, targetH)
+                } catch (_: OutOfMemoryError) {
+                    escprOptions = clamped.copy(dpi = 180)
+                    targetW = escprOptions.paperSize.pixelWidth(escprOptions.dpi)
+                    targetH = escprOptions.paperSize.pixelHeight(escprOptions.dpi)
+                    allocatePixelBuffer(targetW, targetH)
+                }
                 val isColor = escprOptions.colorMode == ColorMode.COLOR
                 var sentPages = 0
                 withEscprOutputStream(context, printer, plan) { out ->

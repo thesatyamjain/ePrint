@@ -185,7 +185,7 @@ fun OnboardingScreen(
             ) {
                 if (step == 2 && !permissionsRequested && permissionsToRequest.isNotEmpty()) {
                     StudioSecondaryButton(
-                        label = "Grant Camera & Bluetooth Access",
+                        label = "Grant Bluetooth Access",
                         onClick = {
                             StudioHaptics.tick(haptic)
                             permissionLauncher.launch(permissionsToRequest.toTypedArray())
@@ -318,8 +318,8 @@ private fun OnboardingStepPrivacy(permissionsRequested: Boolean) {
         }
         StudioCard(containerColor = c.sheetSurface) {
             OnboardingBulletRow(
-                title = "Camera (Optional)",
-                detail = "Used only when you tap Camera Capture in the Scan tab."
+                title = "Camera (Via System App)",
+                detail = "Captures pages through your device camera app when you tap Take Photo — no camera permission required."
             )
             HorizontalDivider(color = c.hairline)
             OnboardingBulletRow(
@@ -398,7 +398,6 @@ private fun OnboardingBulletRow(
 @Composable
 private fun rememberOnboardingPermissions(): List<String> {
     return buildList {
-        add(Manifest.permission.CAMERA)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             add(Manifest.permission.BLUETOOTH_SCAN)
             add(Manifest.permission.BLUETOOTH_CONNECT)

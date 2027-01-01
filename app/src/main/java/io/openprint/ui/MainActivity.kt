@@ -535,26 +535,6 @@ class MainActivity : ComponentActivity() {
             printQueue = printQueue + newJob
         }
 
-        fun enqueueBitmapJob(target: DiscoveredPrinter, bitmaps: List<Bitmap>) {
-            if (bitmaps.isEmpty()) return
-            val clampedOptions = clampOptionsToCapabilities(options, target.capabilities).copy(
-                jobName = "OpenPrint Scan (${bitmaps.size}p)"
-            )
-            val newJob = QueuedPrintJob(
-                id = nextQueueJobSeq.getAndIncrement(),
-                title = clampedOptions.jobName,
-                printer = target,
-                docInfo = null,
-                bitmaps = bitmaps,
-                options = clampedOptions,
-                secondaryIdBackBitmap = null,
-                status = QueuedJobStatus.QUEUED,
-                jobState = JobState.Idle,
-                pageSummary = "${bitmaps.size} p · ${clampedOptions.paperSize.name}"
-            )
-            printQueue = printQueue + newJob
-        }
-
         fun retryQueueJob(item: QueuedPrintJob) {
             val retried = item.copy(
                 id = nextQueueJobSeq.getAndIncrement(),
@@ -946,14 +926,6 @@ class MainActivity : ComponentActivity() {
         val selectedPrinter = printers.firstOrNull { it.id == selectedPrinterId }
             ?: selectedPrinterHost?.let { h -> printers.firstOrNull { it.host == h } }
             ?: printers.firstOrNull()
-        LaunchedEffect(selectedPrinter?.id, selectedPrinter?.host, selectedPrinter?.name) {
-            val p = selectedPrinter
-            if (p != null) {
-                withContext(Dispatchers.IO) {
-                    PrinterStore.setLastSelectedPrinter(this@MainActivity, p.id, p.host, p.name)
-                }
-            }
-        }
         LaunchedEffect(selectedPrinter?.id, selectedPrinter?.capabilities) {
             val clamped = clampOptionsToCapabilities(options, selectedPrinter?.capabilities)
             if (clamped != options) options = clamped
@@ -1176,6 +1148,9 @@ class MainActivity : ComponentActivity() {
                                 selectedPrinterId = printer.id
                                 selectedPrinterHost = printer.host
                                 showPrinterSheet = false
+                                scope.launch(Dispatchers.IO) {
+                                    PrinterStore.setLastSelectedPrinter(this@MainActivity, printer.id, printer.host, printer.name)
+                                }
                             },
                             onInspectPrinter = {
                                 if (selectedPrinter != null) {
@@ -1332,6 +1307,9 @@ class MainActivity : ComponentActivity() {
                                         selectedPrinterId = printer.id
                                         selectedPrinterHost = printer.host
                                         maintenanceResult = null
+                                        scope.launch(Dispatchers.IO) {
+                                            PrinterStore.setLastSelectedPrinter(this@MainActivity, printer.id, printer.host, printer.name)
+                                        }
                                     },
                                     onAddManual = {
                                         showToolsSheet = false
@@ -1621,6 +1599,16 @@ class MainActivity : ComponentActivity() {
         var manualScannerPort by rememberSaveable { mutableStateOf("80") }
         var manualScannerError by remember { mutableStateOf<String?>(null) }
 
+        val latestScanPages by rememberUpdatedState(scanPages)
+        LaunchedEffect(selectedScannerId, selectedDpi, selectedScanColorMode, selectedScanSource) {
+            withContext(Dispatchers.IO) {
+                PrinterStore.setLastSelectedScannerId(context, selectedScannerId)
+                PrinterStore.setLastScanDpi(context, selectedDpi)
+                PrinterStore.setLastScanColorMode(context, selectedScanColorMode)
+                PrinterStore.setLastScanSource(context, selectedScanSource)
+            }
+        }
+
         val allScanners = remember(discoveredScanners, manualScanners) {
             ScanCaptureHelpers.mergeScannerEndpoints(discoveredScanners, manualScanners)
         }
@@ -1688,14 +1676,15 @@ class MainActivity : ComponentActivity() {
                     decodeSampledOrientedUri(context, uri, maxEdgePx = 2200)
                 }
                 if (bmp != null) {
-                    val nextNum = scanPages.size + 1
+                    val current = latestScanPages
+                    val nextNum = current.size + 1
                     val page = CapturedScanPage(
                         id = ScanCaptureHelpers.nextId(),
                         label = "Imported Page $nextNum",
                         sourceBitmap = bmp,
                         processedBitmap = bmp
                     )
-                    onScanPagesChange(scanPages + page)
+                    onScanPagesChange(current + page)
                     scanStatusMessage = "Added Imported Page $nextNum"
                     scanStatusIsError = false
                 } else {
@@ -1722,14 +1711,15 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 if (bmp != null) {
-                    val nextNum = scanPages.size + 1
+                    val current = latestScanPages
+                    val nextNum = current.size + 1
                     val page = CapturedScanPage(
                         id = ScanCaptureHelpers.nextId(),
                         label = "Camera Page $nextNum",
                         sourceBitmap = bmp,
                         processedBitmap = bmp
                     )
-                    onScanPagesChange(scanPages + page)
+                    onScanPagesChange(current + page)
                     scanStatusMessage = "Added Camera Page $nextNum"
                     scanStatusIsError = false
                 } else if (success) {
@@ -2147,7 +2137,7 @@ class MainActivity : ComponentActivity() {
                                             val updated = withContext(Dispatchers.Default) {
                                                 ScanCaptureHelpers.reprocessPage(targetSnapshot.copy(cropCorners = null))
                                             }
-                                            onScanPagesChange(scanPages.map { if (it.id == targetId) updated else it })
+                                            onScanPagesChange(latestScanPages.map { if (it.id == targetId) updated else it })
                                         }
                                     }
                                 ) {
@@ -2169,7 +2159,7 @@ class MainActivity : ComponentActivity() {
                                                         targetSnapshot.copy(cropCorners = chosenCorners)
                                                     )
                                                 }
-                                                onScanPagesChange(scanPages.map { if (it.id == targetId) updated else it })
+                                                onScanPagesChange(latestScanPages.map { if (it.id == targetId) updated else it })
                                             }
                                         },
                                         colors = ButtonDefaults.buttonColors(
@@ -2391,7 +2381,7 @@ class MainActivity : ComponentActivity() {
                                                                             )
                                                                         )
                                                                     }
-                                                                    onScanPagesChange(scanPages.map { if (it.id == targetId) updated else it })
+                                                                    onScanPagesChange(latestScanPages.map { if (it.id == targetId) updated else it })
                                                                 }
                                                             }
                                                     ) {
@@ -2418,7 +2408,7 @@ class MainActivity : ComponentActivity() {
                                                                             page.copy(highContrast = !page.highContrast)
                                                                         )
                                                                     }
-                                                                    onScanPagesChange(scanPages.map { if (it.id == targetId) updated else it })
+                                                                    onScanPagesChange(latestScanPages.map { if (it.id == targetId) updated else it })
                                                                 }
                                                             }
                                                     ) {
@@ -4044,7 +4034,8 @@ class MainActivity : ComponentActivity() {
                                         }
                                         isScanningPage = false
                                         decoded.onSuccess { bitmaps ->
-                                            val startNum = scanPages.size + 1
+                                            val current = latestScanPages
+                                            val startNum = current.size + 1
                                             val newPages = bitmaps.mapIndexed { offset, bmp ->
                                                 val num = startNum + offset
                                                 CapturedScanPage(
@@ -4054,7 +4045,7 @@ class MainActivity : ComponentActivity() {
                                                     processedBitmap = bmp
                                                 )
                                             }
-                                            onScanPagesChange(scanPages + newPages)
+                                            onScanPagesChange(current + newPages)
                                             scanStatusMessage = if (newPages.size == 1) {
                                                 "Scanned page $startNum from ${ep.name}"
                                             } else {

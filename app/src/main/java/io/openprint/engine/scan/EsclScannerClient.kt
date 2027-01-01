@@ -15,8 +15,12 @@ import java.net.Socket
 import java.net.URI
 import java.net.URL
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import java.security.SecureRandom
+import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
@@ -105,6 +109,8 @@ object EsclScannerClient {
     private const val READ_TIMEOUT_MS = 20_000
     private const val MAX_XML_BYTES = 2 * 1024 * 1024
     private const val MAX_SCAN_BYTES = 64 * 1024 * 1024
+    private const val MAX_ADF_PAGES = 100
+    private const val MAX_TOTAL_SCAN_BYTES = 128L * 1024L * 1024L
     private const val NEXT_DOCUMENT_MAX_ATTEMPTS = 30
 
     class EsclHttpException(
@@ -113,19 +119,38 @@ object EsclScannerClient {
         val retryAfterHeader: String? = null
     ) : IllegalStateException(message)
 
-    private val lanSslSocketFactory: SSLSocketFactory by lazy {
-        val trustAll = arrayOf<TrustManager>(object : X509ExtendedTrustManager() {
+    // Per-host TOFU SHA-256 certificate pin store for LAN MFP self-signed certificates.
+    private val tofuCertPins = ConcurrentHashMap<String, ByteArray>()
+
+    private fun lanSslSocketFactoryFor(host: String): SSLSocketFactory {
+        val pinKey = host.trim().trim('[', ']').lowercase(Locale.ROOT)
+        val tofuManager = arrayOf<TrustManager>(object : X509ExtendedTrustManager() {
             override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
-            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+                verifyOrPin(pinKey, chain)
+            }
             override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?, socket: Socket?) {}
             override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?, engine: SSLEngine?) {}
-            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?, socket: Socket?) {}
-            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?, engine: SSLEngine?) {}
+            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?, socket: Socket?) {
+                verifyOrPin(pinKey, chain)
+            }
+            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?, engine: SSLEngine?) {
+                verifyOrPin(pinKey, chain)
+            }
             override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
         })
-        SSLContext.getInstance("TLS").apply {
-            init(null, trustAll, SecureRandom())
+        return SSLContext.getInstance("TLS").apply {
+            init(null, tofuManager, SecureRandom())
         }.socketFactory
+    }
+
+    private fun verifyOrPin(pinKey: String, chain: Array<out X509Certificate>?) {
+        val leaf = chain?.firstOrNull() ?: throw CertificateException("Empty server certificate chain")
+        val digest = MessageDigest.getInstance("SHA-256").digest(leaf.encoded)
+        val existing = tofuCertPins.putIfAbsent(pinKey, digest)
+        if (existing != null && !MessageDigest.isEqual(existing, digest)) {
+            throw CertificateException("TLS certificate changed for $pinKey (TOFU pin mismatch)")
+        }
     }
 
     private val lanHostnameVerifier = HostnameVerifier { _, _ -> true }
@@ -377,6 +402,9 @@ object EsclScannerClient {
         onStatus = onStatus
     ).map { it.first() }
 
+    private class PostJobAcceptedException(cause: Throwable) :
+        IllegalStateException(cause.message ?: "Scan job failed after submission", cause)
+
     suspend fun scanPages(
         endpoint: EsclScannerEndpoint,
         dpi: Int = 300,
@@ -405,6 +433,10 @@ object EsclScannerClient {
             if (res.isSuccess) return@withContext res
             val ex = res.exceptionOrNull()
             if (ex is CancellationException) throw ex
+            // Do not submit a duplicate physical scan job on a fallback endpoint once POST /ScanJobs succeeded.
+            if (ex is PostJobAcceptedException) {
+                return@withContext Result.failure(ex.cause ?: ex)
+            }
             if (lastFailure == null || ex !is EsclHttpException || ex.httpStatus != 404) {
                 lastFailure = ex
             }
@@ -463,7 +495,11 @@ object EsclScannerClient {
             )
             val nextDocUrl = "${resolvedJobUrl.trimEnd('/')}/NextDocument"
             val pages = mutableListOf<ByteArray>()
+            var totalBytes = 0L
             while (true) {
+                if (pages.size >= MAX_ADF_PAGES) {
+                    error("ADF scan exceeded maximum of $MAX_ADF_PAGES pages.")
+                }
                 var fetchedPage: ByteArray? = null
                 var lastError: Throwable? = null
                 var noMorePages = false
@@ -501,6 +537,10 @@ object EsclScannerClient {
                     if (pages.isNotEmpty()) break
                     error("Scanner returned empty document")
                 }
+                totalBytes += pageBytes.size
+                if (totalBytes > MAX_TOTAL_SCAN_BYTES) {
+                    error("Scan batch exceeded ${MAX_TOTAL_SCAN_BYTES / (1024 * 1024)} MB memory limit.")
+                }
                 pages.add(pageBytes)
                 if (singlePageOnly) {
                     onStatus?.invoke("Received scanned image data (${pageBytes.size} bytes). Processing...")
@@ -526,14 +566,13 @@ object EsclScannerClient {
                         "Scanner busy (HTTP 503, Retry-After ${waitSecs}s). Wait ${waitSecs}s or check if another scan/print job is active."
                     else -> httpErr.message ?: "Scanner busy (HTTP 503)"
                 }
-                return Result.failure(
-                    EsclHttpException(503, hint, retryAfterHeader = httpErr.retryAfterHeader)
-                )
+                val err = EsclHttpException(503, hint, retryAfterHeader = httpErr.retryAfterHeader)
+                return Result.failure(if (jobUrl != null) PostJobAcceptedException(err) else err)
             }
-            return Result.failure(httpErr)
+            return Result.failure(if (jobUrl != null) PostJobAcceptedException(httpErr) else httpErr)
         } catch (t: Throwable) {
             jobUrl?.let { cleanupScanJob(it, endpoint.useTls) }
-            return Result.failure(t)
+            return Result.failure(if (jobUrl != null) PostJobAcceptedException(t) else t)
         }
     }
 
@@ -570,7 +609,7 @@ object EsclScannerClient {
                 (useTls || urlString.startsWith("https://", ignoreCase = true)) &&
                 io.openprint.engine.ipp.IppClient.isPrivateOrLocalHost(targetUrl.host)
             ) {
-                sslSocketFactory = lanSslSocketFactory
+                sslSocketFactory = lanSslSocketFactoryFor(targetUrl.host)
                 hostnameVerifier = lanHostnameVerifier
             }
             if (requestBody != null) {

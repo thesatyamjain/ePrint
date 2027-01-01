@@ -61,7 +61,11 @@ object PrinterStore {
                 val host = parts[0].trim()
                 val port = parts[1].toIntOrNull()?.takeIf { it in 1..65535 } ?: return@mapNotNull null
                 val transport = runCatching { PrinterTransport.valueOf(parts[2]) }.getOrNull()
-                    ?: PrinterTransport.IPP
+                    ?: when (port) {
+                        9100 -> PrinterTransport.RAW_ESCPR
+                        443 -> PrinterTransport.IPPS
+                        else -> PrinterTransport.IPP
+                    }
                 val path = parts[3].trim().ifBlank { "/ipp/print" }
                 val name = parts[4].trim().ifBlank { host }
                 if (host.isBlank()) return@mapNotNull null
@@ -198,7 +202,7 @@ object PrinterStore {
         getLastScanColorMode(prefs(context))
 
     fun getLastScanColorMode(p: SharedPreferences): String =
-        p.getString(KEY_LAST_SCAN_COLOR, "RGB24") ?: "RGB24"
+        p.getString(KEY_LAST_SCAN_COLOR, "RGB24")?.takeIf { it.isNotBlank() } ?: "RGB24"
 
     @Synchronized
     fun setLastScanColorMode(context: Context, mode: String) {
@@ -216,7 +220,7 @@ object PrinterStore {
         getLastScanSource(prefs(context))
 
     fun getLastScanSource(p: SharedPreferences): String =
-        p.getString(KEY_LAST_SCAN_SOURCE, "Platen") ?: "Platen"
+        p.getString(KEY_LAST_SCAN_SOURCE, "Platen")?.takeIf { it.isNotBlank() } ?: "Platen"
 
     @Synchronized
     fun setLastScanSource(context: Context, source: String) {

@@ -318,6 +318,7 @@ object OfficeDocumentConverter {
         var inParagraph = false
         var inRun = false
         var inTable = false
+        var tableDepth = 0
         var inTableRow = false
         var inTableCell = false
 
@@ -339,7 +340,10 @@ object OfficeDocumentConverter {
                     when (name) {
                         "tbl" -> {
                             inTable = true
-                            currentRows.clear()
+                            if (tableDepth == 0) {
+                                currentRows.clear()
+                            }
+                            tableDepth++
                         }
                         "tr" -> {
                             inTableRow = true
@@ -414,9 +418,12 @@ object OfficeDocumentConverter {
                         }
                         "tr" -> inTableRow = false
                         "tbl" -> {
-                            inTable = false
-                            if (currentRows.isNotEmpty()) {
-                                elements.add(DocxElement.Table(DocxTable(currentRows.map { it.toList() })))
+                            tableDepth = (tableDepth - 1).coerceAtLeast(0)
+                            if (tableDepth == 0) {
+                                inTable = false
+                                if (currentRows.isNotEmpty()) {
+                                    elements.add(DocxElement.Table(DocxTable(currentRows.map { it.toList() })))
+                                }
                             }
                         }
                     }
@@ -601,6 +608,7 @@ object OfficeDocumentConverter {
         var currentCellCol = 0
         var cellType = ""
         var inValue = false
+        var valueBuf = StringBuilder()
 
         while (eventType != XmlPullParser.END_DOCUMENT) {
             val name = parser.name?.substringAfterLast(':') ?: ""
@@ -615,7 +623,10 @@ object OfficeDocumentConverter {
                             currentCellCol = columnLettersToIndex(rAttr.filter { it.isLetter() })
                             cellType = parser.getAttributeValue(null, "t") ?: ""
                         }
-                        "v" -> inValue = true
+                        "v" -> {
+                            inValue = true
+                            valueBuf = StringBuilder()
+                        }
                         "t" -> {
                             // Inline string
                             val text = parser.nextText()
@@ -625,19 +636,24 @@ object OfficeDocumentConverter {
                 }
                 XmlPullParser.TEXT -> {
                     if (inValue) {
-                        val text = parser.text.orEmpty()
-                        val resolved = if (cellType == "s") {
-                            val idx = text.toIntOrNull() ?: -1
-                            if (idx in sharedStrings.indices) sharedStrings[idx] else text
-                        } else {
-                            text
-                        }
-                        currentRow[currentCellCol] = resolved
+                        valueBuf.append(parser.text.orEmpty())
                     }
                 }
                 XmlPullParser.END_TAG -> {
                     when (name) {
-                        "v" -> inValue = false
+                        "v" -> {
+                            if (inValue) {
+                                val text = valueBuf.toString()
+                                val resolved = if (cellType == "s") {
+                                    val idx = text.toIntOrNull() ?: -1
+                                    if (idx in sharedStrings.indices) sharedStrings[idx] else text
+                                } else {
+                                    text
+                                }
+                                currentRow[currentCellCol] = resolved
+                            }
+                            inValue = false
+                        }
                         "row" -> {
                             if (currentRow.isNotEmpty()) {
                                 val maxCol = (currentRow.keys.maxOrNull() ?: 0) + 1
@@ -669,35 +685,33 @@ object OfficeDocumentConverter {
     // =========================================================================
 
     private fun convertPptx(inputFile: File, outputFile: File, docTitle: String) {
-        // Collect slide files sorted: slide1.xml, slide2.xml, etc.
-        val slideEntries = mutableListOf<String>()
+        // Single-pass ZIP read: keep sorted first MAX_PAGES slides in numeric order
+        val slideMap = java.util.TreeMap<Int, ByteArray>()
         ZipInputStream(inputFile.inputStream().buffered()).use { zis ->
             var entry = zis.nextEntry
             while (entry != null) {
                 val name = entry.name
                 if (!isPathTraversalEntry(name) && name.startsWith("ppt/slides/slide") && name.endsWith(".xml")) {
-                    slideEntries.add(name)
-                    if (slideEntries.size > MAX_PAGES) break
+                    val slideNum = name.substringAfterLast('/').filter { it.isDigit() }.toIntOrNull() ?: Int.MAX_VALUE
+                    if (slideMap.size < MAX_PAGES || slideNum < (slideMap.lastKey() ?: Int.MAX_VALUE)) {
+                        slideMap[slideNum] = readBoundedZipEntry(zis)
+                        while (slideMap.size > MAX_PAGES) {
+                            slideMap.pollLastEntry()
+                        }
+                    }
                 }
                 entry = zis.nextEntry
             }
         }
 
-        // Sort numerically
-        slideEntries.sortBy { name ->
-            name.filter { it.isDigit() }.toIntOrNull() ?: 0
-        }
-
-        if (slideEntries.isEmpty()) {
+        if (slideMap.isEmpty()) {
             throw IllegalArgumentException("Invalid PPTX: No slides found.")
         }
 
+        val slideBytesList = slideMap.values.toList()
         val pdfDoc = PdfDocument()
         try {
-            for ((index, slideEntry) in slideEntries.withIndex()) {
-                if (index >= MAX_PAGES) break
-
-                val slideBytes = extractZipEntryBytes(inputFile, slideEntry) ?: continue
+            for ((index, slideBytes) in slideBytesList.withIndex()) {
                 val slideTexts = parsePptxSlideTexts(slideBytes)
 
                 val pageNumber = index + 1
@@ -727,7 +741,7 @@ object OfficeDocumentConverter {
                     textSize = 12f
                     typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 }
-                canvas.drawText("Slide $pageNumber of ${slideEntries.size}", PAGE_MARGIN + 16f, PAGE_MARGIN + 23f, titlePaint)
+                canvas.drawText("Slide $pageNumber of ${slideBytesList.size}", PAGE_MARGIN + 16f, PAGE_MARGIN + 23f, titlePaint)
 
                 // Slide Content
                 var currentY = PAGE_MARGIN + 56f
